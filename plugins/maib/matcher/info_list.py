@@ -70,7 +70,7 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
     elif isinstance(event, TGEvent):
         # parsed_qq = await get_qq_from_tg_uid(parsed_uid) if parsed_uid else None
         parsed_qq = None  # Telegram 目前不支持文本参数解析 QQ，预留接口但暂不启用
-        sender_qq = await services.user.get_qq_from_telegram(sender_user_id)
+        sender_qq = await services.user.get_qq_from_telegram(tg_id=sender_user_id)
 
         if from_ := getattr(event, "from_", None):
             sender_username = from_.username or from_.first_name or "maimai"
@@ -118,7 +118,7 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
         except Exception as e:
             logger.warning(f"强制刷新水鱼数据失败: {e}")
 
-    maiuser = await services.user.get_or_create_from_qq(target_qq)
+    maiuser = await services.user.get_or_create_from_qq(qq=target_qq)
 
     # 获取 services 内已完成 provider 过滤和 ORM 转换的 B50 DTO
     if scope == ServerScope.ALL:

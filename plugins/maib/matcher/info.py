@@ -52,7 +52,7 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
 
     elif isinstance(event, TGEvent):
         parsed_qq = None  # Telegram 目前不支持文本参数解析 QQ，预留接口但暂不启用
-        sender_qq = await services.user.get_qq_from_telegram(sender_user_id)
+        sender_qq = await services.user.get_qq_from_telegram(tg_id=sender_user_id)
 
         if from_ := getattr(event, "from_", None):
             sender_username = from_.username or from_.first_name or "maimai"
@@ -98,7 +98,7 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
         await matcher.finish(await reply("info.maidata_not_found", short_id=shortid))
         return
 
-    maiuser = await services.user.get_or_create_from_qq(target_qq) if target_qq is not None else None
+    maiuser = await services.user.get_or_create_from_qq(qq=target_qq) if target_qq is not None else None
     info_box = image_gen.draw_info_board(maidata, maiuser=maiuser)
     info_box_bytes = image_gen.get_image_bytes(info_box)
     

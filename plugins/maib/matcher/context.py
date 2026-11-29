@@ -45,10 +45,10 @@ def get_args(args_text: str) -> tuple[Optional[int], Optional[ServerScope]]:
 async def get_or_create_maiuser(event: Event, target_id: int | None = None) -> utils.MaiUser:
     if isinstance(event, OneBotV11Event):
         qq = target_id if target_id is not None else int(event.get_user_id())
-        return await services.user.get_or_create_from_qq(qq)
+        return await services.user.get_or_create_from_qq(qq=qq)
     elif isinstance(event, TGEvent):
         tg_id = target_id if target_id is not None else int(event.get_user_id())
-        return await services.user.get_or_create_from_telegram(tg_id)
+        return await services.user.get_or_create_from_telegram(tg_id=tg_id)
     else:
         raise ValueError("Unsupported event type")
 
