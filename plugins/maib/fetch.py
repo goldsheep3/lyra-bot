@@ -15,7 +15,7 @@ from .utils.map import Versions, Genres
 from .utils.map.version import mapping_jp_to_cn
 
 from .services.maintenance.catalog import ChartID, MaiChartDict, MaiDataDict, LevelUpdate, VersionUpdate
-
+from .services.maintenance.alias import Alias
 
 class ChartFileChangeBox(TypedDict):
     Cached: dict[str, str]
@@ -386,54 +386,57 @@ def _iter_alias_names(value: Any) -> Iterable[str]:
     return (alias for raw in values if (alias := str(raw).strip()))
 
 
-def _collect_yuzuchan_aliases(data: Mapping[str, Any] | None) -> list[tuple[int, str]]:
-    """从 yuzuchan 别名数据中提取 (song_id, alias) 列表"""
-    if not data:
-        return []
-
-    aliases_set: set[tuple[int, str]] = set()
+def _collect_yuzuchan_aliases(data: Mapping[str, Any]) -> set[Alias]:
+    """从 yuzuchan 别名数据中提取别名"""
+    aliases_set: set[Alias] = set()
     for entry in data.get("content", []):
         if not isinstance(entry, Mapping):
             continue
-        song_id = _safe_int(entry.get("SongID"))
-        if song_id <= 0:
+        shortid = _safe_int(entry.get("SongID"))
+        if shortid <= 0:
             continue
-        aliases_set.update((song_id, alias) for alias in _iter_alias_names(entry.get("Alias", [])))
-    return sorted(aliases_set)
+        aliases_set.update(
+            Alias(shortid=shortid, name=alias)
+            for alias in _iter_alias_names(entry.get("Alias", []))
+        )
+    return aliases_set
 
 
-def _collect_lxns_aliases(data: Mapping[str, Any] | None) -> list[tuple[int, str]]:
-    """从 lxns 别名数据中提取 (song_id, alias) 列表"""
-    if not data:
-        return []
+def _collect_lxns_aliases(data: Mapping[str, Any]) -> set[Alias]:
+    """从 lxns 别名数据中提取别名"""
     
     def _map_lxns_shortid(shortid: int) -> int:
         """LXNS song_id 与本地 SD/DX shortid 互为 10000 偏移。"""
         return shortid % 10000 if shortid > 10000 else shortid + 10000
 
-    aliases_set: set[tuple[int, str]] = set()
+    aliases_set: set[Alias] = set()
     for entry in data.get("aliases", []):
         if not isinstance(entry, Mapping):
             continue
-        song_id = _safe_int(entry.get("song_id"))
-        if song_id <= 0:
+        shortid = _safe_int(entry.get("song_id"))
+        if shortid <= 0:
             continue
         for alias in _iter_alias_names(entry.get("aliases", [])):
-            aliases_set.add((song_id, alias))
-            aliases_set.add((_map_lxns_shortid(song_id), alias))
-    return sorted(aliases_set)
+            aliases_set.add(Alias(shortid=shortid, name=alias))
+            aliases_set.add(Alias(shortid=_map_lxns_shortid(shortid), name=alias))
+    return aliases_set
 
 
 async def _sync_aliases() -> None:
     """[fetch 7/7] 同步别名库数据"""
-    yuzuchan_aliases = _collect_yuzuchan_aliases(await network.YuzuChaN.yuzuchan_alias_list())
-    await services.maintenance.alias.sync_aliases(yuzuchan_aliases, create_qq=-101)
-    logger.info(f"[fetch 7/7] 同步 yuzuchan 别名数据完成 ({len(yuzuchan_aliases)} 条)")
+    if yuzuchan_alias_list := (await network.YuzuChaN.yuzuchan_alias_list()):
+        yuzuchan_aliases = _collect_yuzuchan_aliases(yuzuchan_alias_list)
+        await services.maintenance.alias.sync_aliases(yuzuchan_aliases, create_qq=-101)
+        logger.info(f"[fetch 7/7] 同步 yuzuchan 别名数据完成 ({len(yuzuchan_aliases)} 条)")
+    else:
+        logger.warning("[fetch 7/7] 未获取到 yuzuchan 别名数据")
 
-    lxns_aliases = _collect_lxns_aliases(await network.Lxns.lx_alias_list())
-    await services.maintenance.alias.sync_aliases(lxns_aliases, create_qq=-102)
-    logger.info(f"[fetch 7/7] 同步 lxns 别名数据完成 ({len(lxns_aliases)} 条)")
-
+    if lxns_alias_list := (await network.Lxns.lx_alias_list()):
+        lxns_aliases = _collect_lxns_aliases(lxns_alias_list)
+        await services.maintenance.alias.sync_aliases(lxns_aliases, create_qq=-102)
+        logger.info(f"[fetch 7/7] 同步 lxns 别名数据完成 ({len(lxns_aliases)} 条)")
+    else:
+        logger.warning("[fetch 7/7] 未获取到 lxns 别名数据")
 
 @post_db_init
 async def maintenance_task():
