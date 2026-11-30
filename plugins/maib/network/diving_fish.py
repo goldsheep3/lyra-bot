@@ -1,7 +1,7 @@
 import httpx
 import orjson
 from pathlib import Path
-from typing import Optional, TypedDict
+from typing import Optional, TypedDict, Literal
 from datetime import datetime
 
 from nonebot import logger
@@ -17,9 +17,31 @@ BASE_URL = "https://www.diving-fish.com/api/maimaidxprober"
 # {aid: (access_token, expires_at)}
 _ACCESS_CACHE: dict[str, tuple[str, datetime]] = {}
 
-    
+class MusicChartDataUnit(TypedDict):
+    notes: list[int]
+    charter: str
+
+class MusicBasicInfo(TypedDict):
+    title: str
+    artist: str
+    genre: str
+    bpm: int
+    release_date: str
+    from_: str
+    is_new: bool
+
+class MusicDataUnit(TypedDict):
+    id: int
+    title: str
+    type: Literal['SD', 'DX']
+    ds: list[float]
+    level: list[str]
+    cids: list[str]
+    charts: list[MusicChartDataUnit]
+    basic_info: MusicBasicInfo
+
 class MusicData(TypedDict):
-    data: list
+    data: list[MusicDataUnit]
     updated: bool
     
 
@@ -46,7 +68,7 @@ class DivingFish:
             logger.error(f"Network error, returning cached data if available. Error: {e}")
             if data_cache_path.exists():
                 try:
-                    data = orjson.loads(data_cache_path.read_bytes())
+                    data: list[MusicDataUnit] = orjson.loads(data_cache_path.read_bytes())
                     return MusicData(data=data, updated=False)
                 except Exception as e:
                     logger.error(f"Failed to load cached data: {e}")
@@ -56,7 +78,7 @@ class DivingFish:
         if etag and response.status_code == 304:
             if data_cache_path.exists():
                 try:
-                    data = orjson.loads(data_cache_path.read_bytes())
+                    data: list[MusicDataUnit] = orjson.loads(data_cache_path.read_bytes())
                     return MusicData(data=data, updated=False)
                 except Exception as e:
                     logger.warning("Local cache corrupted, clearing ETag and retrying.")
@@ -67,7 +89,7 @@ class DivingFish:
 
         # 获得了新数据
         if response.status_code == 200:
-            data = []
+            data: list[MusicDataUnit] = []
             try:
                 data = response.json()
                 new_etag = response.headers.get("etag", "")

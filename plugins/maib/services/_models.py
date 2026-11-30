@@ -105,7 +105,6 @@ class MaiChartAch(Model):
 
     id: M[int] = col(primary_key=True, autoincrement=True)
     chart_id: M[int] = col(ForeignKey("maib_maicharts.id", ondelete="CASCADE"))
-    # [Deprecated] shortid/difficulty 组合唯一索引已被 chart_id 替代
     shortid: M[int] = col(ForeignKey("maib_maidatas.shortid", ondelete="RESTRICT"))
     difficulty: M[int]
 
@@ -190,7 +189,7 @@ class MaiChart(Model):
     __tablename__ = "maib_maicharts"
     __table_args__ = (UniqueConstraint("shortid", "difficulty"),)
 
-    # ChartID
+    # ChartID [Deprecated] 考虑直接使用元组作为 ChartID
     id: M[int] = col(Integer, primary_key=True, autoincrement=True)
     # MaiData ShortID
     shortid: M[int] = col(Integer, ForeignKey("maib_maidatas.shortid", ondelete="CASCADE"))

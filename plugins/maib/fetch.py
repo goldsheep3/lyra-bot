@@ -14,6 +14,8 @@ from . import config, utils, services, network
 from .utils.map import Versions, Genres
 from .utils.map.version import mapping_jp_to_cn
 
+from .services.maintenance.catalog import ChartID, MaiChartDict, MaiDataDict, LevelUpdate, VersionUpdate
+
 
 class ChartFileChangeBox(TypedDict):
     Cached: dict[str, str]
@@ -268,33 +270,109 @@ async def _apply_pending_id_mappings() -> bool:
     return True
 
 
-async def _parse_changed_chart_files(
+class StatUnit(TypedDict):
+    file_key: str
+    identity: str
+
+def _parse_changed_files(
     data_dir: Path,
     change_files: dict[str, str],
-) -> tuple[dict[int, utils.MaiData], list[dict[str, str]]]:
-    """解析变更的谱面包，返回 shortid 映射的 MaiData 字典和解析统计"""
+) -> dict[int, MaiDataDict]:
+    songs: dict[int, MaiDataDict] = {}
     
-    maidata_dict: dict[int, utils.MaiData] = {}
-    parsed_stats: list[dict[str, str]] = []
-
-    for file_key, identity in change_files.items():
-        chart_path = data_dir / file_key
+    # for 相对路径, 特征标识 in 变化文件列表
+    for file, identity in change_files.items():
+        path = data_dir / file
         try:
-            content = _read_maidata_text(chart_path)
-            raw_mdt = _extract_metadata(content)
-            if not raw_mdt:
-                logger.warning(f"[fetch 3/7] {file_key} 未提取到 maidata 元数据")
+            raw_metadata = _extract_metadata(_read_maidata_text(path))
+            if not raw_metadata:
+                logger.warning(f"[fetch 3/7] {file} 未提取到 maidata 元数据")
                 continue
-            maidata = await parse_maidata(raw_mdt, file_key)
+                
+            shortid_str = raw_metadata.get("shortid") or raw_metadata.get("id")
+            if shortid_str is None:
+                logger.warning(f"[fetch 3/7] {file} 缺少 shortid")
+                continue
+            shortid = int(shortid_str)
+            title = raw_metadata.get("title", "")
+            title = re.sub(r"\[(宴|DX|SD)]$", "", title)
+            bpm = int(float(raw_metadata.get("wholebpm") or raw_metadata.get("bpm") or 0))
+            artist = raw_metadata.get("artist", "")
+            genre = _parse_genre(raw_metadata.get("genre", ""))
+            cabinet = raw_metadata.get("cabinet")
+            if cabinet not in ['SD', 'DX']:
+                cabinet = 'SD' if shortid < 10000 else 'DX'
+            assert cabinet == 'SD' or cabinet == 'DX', f"Invalid cabinet: {cabinet}"
+            version_jp = Versions.find_id(raw_metadata.get("version", ""), default=-1)
+            converter = raw_metadata.get("ChartConvertTool", "")
+            is_utage = (shortid > 100000) or bool(raw_metadata.get("lv_7", "").strip())
+            utage_tag = " "
+            is_buddy = False
+            if is_utage:
+                matched = re.match(r"^\[(?P<tag>\S)]", title)
+                if matched:
+                    utage_tag = matched.group("tag")
+                else:
+                    utage_tag = "宴"
+                if raw_metadata.get("lv_2", None) is not None:
+                    is_buddy = True
+            
+            charts: list[MaiChartDict] = []
+            for diff in range(2, 8):
+                lv_key = f"lv_{diff}"
+                des_key = f"des_{diff}"
+                inote_key = f"inote_{diff}"
+                if lv := raw_metadata.get(lv_key):
+                    chartid = ChartID(shortid=shortid, difficulty=diff)
+                    try:
+                        lv_jp = float(lv.rstrip("?"))
+                        designer = raw_metadata.get(des_key, "")
+                        inote = raw_metadata[inote_key]
+                    except ValueError:
+                        logger.warning(f"[fetch 3/7] {file} 的定数 {lv} 无法解析为浮点数")
+                        continue
+                    except KeyError:
+                        logger.warning(f"[fetch 3/7] {file} 缺少 {inote_key} 键")
+                        continue
+                    snc = utils.SimaiNoteCount(inote).process()
+                    t, h, s, to, b = snc.to_tuple()
+                    chart: MaiChartDict = {
+                        "chartid": chartid,
+                        "lv_jp": lv_jp,
+                        "designer": designer,
+                        "inote": inote,
+                        "note_count_tap": t,
+                        "note_count_hold": h,
+                        "note_count_slide": s,
+                        "note_count_touch": to,
+                        "note_count_break": b,
+                    }
+                    charts.append(chart)
+            
+            song: MaiDataDict = MaiDataDict(
+                shortid=shortid,
+                title=title,
+                bpm=bpm,
+                artist=artist,
+                genre=genre,
+                cabinet=cabinet,
+                version_jp=version_jp,
+                converter=converter,
+                zip_path=file,
+                is_utage=is_utage,
+                utage_tag=utage_tag,
+                buddy=is_buddy,
+                charts=charts,
+                _identity=identity,
+            )
         except Exception as e:
-            logger.error(f"[fetch 3/7] 无法解析 {file_key}，错误: {e}")
+            logger.error(f"[fetch 3/7] 无法解析 {file}，错误: {e}")
             continue
-
-        maidata_dict[maidata.shortid] = maidata
-        parsed_stats.append({"file_key": file_key, "identity": identity})
-
-    return maidata_dict, parsed_stats
-
+        if shortid in songs:
+            prev = songs[shortid]["zip_path"]
+            logger.warning(f"[fetch 3/7] shortid {shortid} 重复：{file} 覆盖了 {prev}")
+        songs[shortid] = song
+    return songs
 
 async def _sync_changed_charts(
     data_dir: Path,
@@ -303,23 +381,21 @@ async def _sync_changed_charts(
 ) -> bool:
     """[fetch 3/7] 同步变更的谱面包"""
     logger.info(f"[fetch 3/7] 解析处理 ({len(change_files)} 个谱面包)")
-    maidata_dict, parsed_stats = await _parse_changed_chart_files(data_dir, change_files)
-    if not maidata_dict:
+    songs = _parse_changed_files(data_dir, change_files)
+    if not songs:
         logger.warning("[fetch 3/7] 解析异常，无有效谱面包")
         return False
 
     try:
-        await services.maintenance.catalog.sync_song_library(
-            list(maidata_dict.values())
-        )
+       await services.maintenance.catalog.sync_song_library(songs)
     except Exception:
         logger.exception(f"[fetch 3/7] 数据库同步失败")
         return False
 
-    for item in parsed_stats:
-        chart_stat[item["file_key"]] = item["identity"]
+    for item in songs.values():
+        chart_stat[item["zip_path"]] = item["_identity"]
     _save_chart_stat(get_plugin_cache_dir() / STAT_CACHE_NAME, chart_stat)
-    logger.info(f"[fetch 3/7] 成功同步 {len(maidata_dict)} 个曲目")
+    logger.info(f"[fetch 3/7] 成功同步 {len(songs)} 个曲目")
     return True
 
 
@@ -330,11 +406,12 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-# TODO sy_data 采用带数据规范的 dict 以实现更精确的类型检查
-async def _build_cn_update_lists(sy_data: Sequence[Any]) -> tuple[list[tuple[int, int]], list[dict[str, float]]]:
-    """从水鱼数据中构建国服版本和定数更新列表"""
-    version_update_list: list[tuple[int, int]] = []
-    level_update_list: list[dict[str, float]] = []
+async def _build_cn_update_lists(
+    sy_data: Sequence[network.diving_fish.MusicDataUnit]
+) -> tuple[list[VersionUpdate], list[LevelUpdate]]:
+    """从水鱼数据中构建国服版本和定数更新列表"""   
+    version_update_list: list[VersionUpdate] = []
+    level_update_list: list[LevelUpdate] = []
 
     for sy_item in sy_data:
         if not isinstance(sy_item, Mapping):
@@ -350,17 +427,14 @@ async def _build_cn_update_lists(sy_data: Sequence[Any]) -> tuple[list[tuple[int
         if version >= 0:
             cn_version = mapping_jp_to_cn(version)
             if cn_version is not None:
-                version_update_list.append((sid, cn_version))
+                version_update_list.append(VersionUpdate(shortid=sid, version=cn_version))
         ds_list = sy_item.get("ds", [])
         if not isinstance(ds_list, Iterable) or isinstance(ds_list, (str, bytes)):
             continue
         for diff, level in enumerate(ds_list, start=2):
             try:
-                level_update_list.append({
-                    "shortid": sid,
-                    "difficulty": diff,
-                    "level": float(level),
-                })
+                chartid = ChartID(shortid=sid, difficulty=diff)
+                level_update_list.append(LevelUpdate(chartid=chartid, level=float(level)))
             except (TypeError, ValueError):
                 continue
 
