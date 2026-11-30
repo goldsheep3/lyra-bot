@@ -35,6 +35,10 @@ async def resolve_mapping(original_id: int, mapped_id: int):
         original_id: 待迁移的原始 shortid。
         mapped_id: 原始 shortid 应映射到的目标 shortid。
     """
+    if original_id == mapped_id:
+        logger.warning(f"ShortID {original_id} mapping to itself, skipped.")
+        return
+    
     async with get_session() as session:
         select_original_stmt = (
             select(db.MaiData)
@@ -103,7 +107,13 @@ async def resolve_mapping(original_id: int, mapped_id: int):
             )
             talias = result.scalar_one_or_none()
             if not talias:
-                talias = db.MaiAlias(shortid=mapped_id, name=salias.name)
+                talias = db.MaiAlias(
+                    shortid=mapped_id,
+                    name=salias.name,
+                    create_by=salias.create_by,
+                    create_qq=salias.create_qq,
+                    create_at=salias.create_at
+                )
                 session.add(talias)
             # else: 本身是重复的，后面会直接删掉
 
