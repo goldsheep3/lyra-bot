@@ -22,10 +22,6 @@ class ChartFileChangeBox(TypedDict):
     Updated: dict[str, str]
     New: dict[str, str]
 
-_T = TypeVar("_T")
-_DefaultT = TypeVar("_DefaultT")
-
-
 
 SUPPORTED_CHART_EXTS = {".zip", ".adx"}
 STAT_CACHE_NAME = "chart_stat.json"
@@ -97,149 +93,12 @@ def _extract_metadata(content: str) -> dict[str, str]:
     return metadata
 
 
-@overload
-def _raw_get(raw_mdt: Mapping[str, str], key_list: str | Sequence[str]) -> str | None: ...
-
-
-@overload
-def _raw_get(raw_mdt: Mapping[str, str], key_list: str | Sequence[str], *, default: _DefaultT) -> str | _DefaultT: ...
-
-
-@overload
-def _raw_get(
-    raw_mdt: Mapping[str, str],
-    key_list: str | Sequence[str],
-    return_type: None,
-    default: _DefaultT,
-) -> str | _DefaultT: ...
-
-
-@overload
-def _raw_get(
-    raw_mdt: Mapping[str, str],
-    key_list: str | Sequence[str],
-    return_type: Callable[[str], _T],
-    default: _DefaultT,
-) -> _T | _DefaultT: ...
-
-
-def _raw_get(
-    raw_mdt: Mapping[str, str],
-    key_list: str | Sequence[str],
-    return_type: Callable[[str], Any] | None = str,
-    default: Any = None,
-) -> Any:
-    """从 raw_metadata 中获取数据，支持多个候选 key 和类型转换。"""
-    keys: tuple[str, ...] = (key_list,) if isinstance(key_list, str) else tuple(key_list)
-    for key in keys:
-        if key not in raw_mdt:
-            continue
-        value = raw_mdt[key]
-        if return_type is None:
-            return value
-        try:
-            return return_type(value)
-        except (ValueError, TypeError):
-            continue
-    return default
-
-
 def _parse_genre(genre_str: str) -> int:
     genre_id = Genres.find_id(genre_str, allow_fuzzy=True)
     if genre_id is None:
         logger.warning(f"[fetch 3/7] 无法解析流派名: {genre_str}")
         return -1
     return genre_id
-
-
-async def get_chart(raw_mdt: Mapping[str, str], short_id: int, chart_num: int) -> utils.MaiChart | None:
-    """获取谱面信息"""
-    lv_key = f"lv_{chart_num}"
-    des_key = f"des_{chart_num}"
-    inote_key = f"inote_{chart_num}"
-    if lv_key not in raw_mdt:
-        return None
-
-    lv_str = raw_mdt.get(lv_key, "0").rstrip("?")
-    if not lv_str:
-        return None
-
-    try:
-        lv = float(lv_str)
-    except ValueError:
-        logger.warning(f"[fetch 3/7] 无法解析 shortid={short_id}, diff={chart_num} 的定数: {lv_str}")
-        return None
-
-    chart = utils.MaiChart(
-        shortid=short_id,
-        difficulty=chart_num,
-        lv_jp=lv,
-        designer=str(raw_mdt.get(des_key, "")),
-        inote=str(raw_mdt.get(inote_key, "")),
-    )
-
-    try:
-        snc = utils.SimaiNoteCount(raw_mdt.get(inote_key, "")).process()
-        chart.set_notes(*snc.to_tuple())
-    except Exception as e:
-        logger.warning(f"[fetch 3/7] shortid={short_id}, diff={chart_num} 的 Note 数解析失败: {e}")
-    return chart
-
-
-async def parse_maidata(raw_mdt: Mapping[str, str], zip_path: Path | str) -> utils.MaiData:
-    """通过 maidata.txt 元数据解析 MaiData"""
-    shortid = _raw_get(raw_mdt, ["shortid", "id"], int, 0)
-    if shortid <= 0:
-        raise ValueError("maidata.txt 缺少有效 shortid")
-
-    title = _raw_get(raw_mdt, "title", default="")
-    clean_title = re.sub(r"\[(宴|DX|SD)]$", "", title).strip()
-    bpm = _raw_get(raw_mdt, ["wholebpm", "bpm"], int, 0)
-    artist = _raw_get(raw_mdt, "artist", default="")
-    genre = _parse_genre(_raw_get(raw_mdt, "genre", default=""))
-
-    cabinet_raw = _raw_get(raw_mdt, "cabinet", default=None)
-    if cabinet_raw is None:
-        cabinet = "SD" if shortid < 10000 else "DX"
-    else:
-        cabinet = "DX" if any(k in cabinet_raw.lower() for k in ["dx", "でらっくす", "deluxe"]) else "SD"
-
-    version: int | Literal[-1] = Versions.find_id(_raw_get(raw_mdt, "version", default=""), default=-1)
-    converter = _raw_get(raw_mdt, "ChartConvertTool", default="")
-
-    is_utage = shortid > 100000
-    has_utage_chart = bool(raw_mdt.get("lv_7", "").strip())
-    matched = re.match(r"\[(.)]", title)
-    utage_tag = matched.group(1) if matched else "宴"
-
-    zip_path = Path(zip_path)
-    mai = utils.MaiData(
-        shortid=shortid,
-        title=clean_title,
-        bpm=bpm,
-        artist=artist,
-        genre=genre,
-        cabinet=cabinet,
-        version_jp=version,
-        version_cn=None,
-        converter=converter,
-        zip_path=zip_path,
-        img_path=zip_path / "bg.png",
-        is_utage=is_utage,
-        utage_tag=utage_tag if is_utage else "",
-        buddy=is_utage and not has_utage_chart,
-    )
-
-    for chart_num in range(2, 8):
-        if chart := await get_chart(raw_mdt, shortid, chart_num):
-            mai.set_chart(chart)
-
-    if is_utage:
-        mai.is_utage = True
-        mai.utage_tag = utage_tag
-        mai.buddy = not has_utage_chart
-
-    return mai
 
 
 def _read_maidata_text(chart_path: Path) -> str:
@@ -299,14 +158,13 @@ def _parse_changed_files(
             bpm = int(float(raw_metadata.get("wholebpm") or raw_metadata.get("bpm") or 0))
             artist = raw_metadata.get("artist", "")
             genre = _parse_genre(raw_metadata.get("genre", ""))
-            cabinet = raw_metadata.get("cabinet", "").upper().strip()
-            if cabinet.strip() in ["DELUXE", "でらっくす"]:
+            _cabinet = raw_metadata.get("cabinet", "").upper().strip()
+            if _cabinet in ["DX", "DELUXE", "でらっくす"] or "DX" in _cabinet:
                 cabinet = "DX"
-            elif cabinet.strip() in ["STANDARD", "スタンダード", "标准"]:
+            elif _cabinet in ["SD", "STANDARD", "スタンダード", "标准"] or "SD"  in _cabinet:
                 cabinet = "SD"
-            if cabinet not in ['SD', 'DX']:
+            else:
                 cabinet = 'SD' if shortid < 10000 else 'DX'
-            assert cabinet == 'SD' or cabinet == 'DX', f"Invalid cabinet: {cabinet}"
             version_jp = Versions.find_id(raw_metadata.get("version", ""), default=-1)
             converter = raw_metadata.get("ChartConvertTool", "")
             is_utage = (shortid > 100000) or bool(raw_metadata.get("lv_7", "").strip())
