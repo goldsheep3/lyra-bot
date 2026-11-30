@@ -6,21 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..catalog import BlurSearchTooManyResultsError
-from ...utils.enums import Server
 from ... import config
 from ._tool import execute_func
 from .._models import MaiData, MaiChart, MaiChartAch, MaiAlias
 
 
-__all__ = [
-    # 曲目数据读写
-    "get_mdt",
-    # 曲目/谱面数据新增
-    "add_mdt",
-    "add_mct",
-    # 成绩数据获取
-    "get_mca",
-]
+__all__ = ["get_mdt"]
 
 
 class get_mdt:
@@ -144,46 +135,3 @@ class get_mdt:
             return (await session.execute(stmt)).scalars().all()
 
         return await execute_func.select(_query, session=session)
-
-
-async def add_mdt(mdt: MaiData,
-                  *, session: Optional[AsyncSession] = None) -> None:
-    """新增 `MaiData`"""
-    async def _action(session: AsyncSession):
-        session.add(mdt)
-    
-    await execute_func.action(_action, session=session)
-
-
-async def add_mct(shortid: int, mct: MaiChart,
-                  *, session: Optional[AsyncSession] = None) -> None:
-    """通过 `shortid` 新增 `MaiChart`"""
-    async def _action(session: AsyncSession):
-        mdt = (await session.execute(
-            select(MaiData)
-            .where(MaiData.shortid == shortid)
-        )).scalar_one_or_none()
-        if mdt:
-            mdt.charts.append(mct)
-
-    await execute_func.action(_action, session=session)
-
-
-
-async def get_mca(user_id: int, server: Server, shortid: int, difficulty: int,
-                  *, session: AsyncSession) -> Optional[MaiChartAch]:
-    """通过 `user_id, server, shortid, difficulty` 获取 `MaiChartAch`（唯一）"""
-    async def _select(session: AsyncSession):
-        statement = (
-            select(MaiChartAch)
-            .where(
-                MaiChartAch.qq == user_id,
-                MaiChartAch.server == server,
-                MaiChartAch.shortid == shortid,
-                MaiChartAch.difficulty == difficulty
-            )
-        )
-        result = await session.execute(statement)
-        return result.scalar_one_or_none()
-
-    return await execute_func.select(_select, session=session)

@@ -15,14 +15,7 @@ from .._models import MaiChartAch, MaiUser
 
 
 __all__ = [
-    # 直接刷新用户 dxra 缓存
-    "rfs_mu_dxra",
-    "rfs_mu_dxra_batch",
-    # 刷新该谱面所有用户 dxra 缓存，并刷新相关用户 dxra 韩村
-    "rfs_dxra_mct",
     "rfs_dxra_batch",
-    # 刷新指定用户在该谱面 dxra 缓存，并刷新该用户 dxra 汇总缓存
-    "rfs_mu_dxra_with_mct",
     "rfs_mu_dxra_with_mct_batch",
 ]
 
@@ -116,60 +109,6 @@ async def _refresh_single_user_dxrating_cache(
         user.jp_dxra_b15_min = b15_min
 
 
-async def rfs_mu_dxra(
-    user_id: int,
-    server: Server,
-    *,
-    session: Optional[AsyncSession] = None,
-) -> None:
-    """重算单个用户在指定服务器的 DXRating 汇总缓存。"""
-    async def _action(session: AsyncSession) -> None:
-        await _refresh_single_user_dxrating_cache(
-            user_id=user_id,
-            server=server,
-            session=session,
-        )
-
-    await execute_func.action(_action, session=session)
-
-
-async def rfs_mu_dxra_batch(
-    user_ids: Sequence[int],
-    server: Server,
-    *,
-    session: Optional[AsyncSession] = None,
-) -> None:
-    """批量重算用户 DXRating 汇总缓存。"""
-    unique_user_ids = list(dict.fromkeys(user_id for user_id in user_ids if user_id is not None))
-    if not unique_user_ids:
-        return
-
-    async def _action(session: AsyncSession) -> None:
-        for user_id in unique_user_ids:
-            await _refresh_single_user_dxrating_cache(
-                user_id=user_id,
-                server=server,
-                session=session,
-            )
-
-    await execute_func.action(_action, session=session)
-
-
-async def rfs_dxra_mct(
-    shortid: int,
-    difficulty: int,
-    server: Server,
-    *,
-    session: Optional[AsyncSession] = None,
-) -> None:
-    """谱面定数变动后，刷新该谱面所有成绩及受影响用户缓存。"""
-    await rfs_dxra_batch(
-        chart_keys=[(shortid, difficulty)],
-        server=server,
-        session=session,
-    )
-
-
 async def rfs_dxra_batch(
     chart_keys: Sequence[tuple[int, int]],
     server: Server,
@@ -219,23 +158,6 @@ async def rfs_dxra_batch(
             )
 
     await execute_func.action(_action, session=session)
-
-
-async def rfs_mu_dxra_with_mct(
-    shortid: int,
-    difficulty: int,
-    server: Server,
-    user_id: int,
-    *,
-    session: Optional[AsyncSession] = None,
-) -> None:
-    """刷新指定用户在指定谱面的 DXRating，并重算该用户汇总缓存。"""
-    await rfs_mu_dxra_with_mct_batch(
-        chart_keys=[(shortid, difficulty)],
-        server=server,
-        user_id=user_id,
-        session=session,
-    )
 
 
 async def rfs_mu_dxra_with_mct_batch(

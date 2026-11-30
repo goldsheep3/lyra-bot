@@ -17,7 +17,6 @@ from ._refresh import rfs_mu_dxra_with_mct_batch
 
 __all__ = [
     # 成绩更新
-    "set_mca",
     "upd_ach_batch",
     # sy hash
     "get_last_sy_hash",
@@ -119,29 +118,6 @@ async def _load_existing_ach_map(
         (ach.shortid, ach.difficulty, ach.server): ach
         for ach in rows
     }
-
-
-async def set_mca(
-    ach: utils.MaiChartAch,
-    *, session: Optional[AsyncSession] = None,
-    server: Server,
-) -> Optional[utils.MaiChartAchDiff]:
-    """设置单条成绩，返回该成绩的变更信息。"""
-    report = await upd_ach_batch(
-        user_id=ach.user_id,
-        ach_list=[ach],
-        server=server,
-        session=session,
-    )
-
-    if report.new_song:
-        return report.new_song[0]
-    if report.updated_song:
-        return report.updated_song[0]
-    if report.no_data_song:
-        shortid, _, difficulty = report.no_data_song[0]
-        raise KeyError(f"Chart not found: shortid={shortid}, difficulty={difficulty}")
-    return None
 
 
 async def upd_ach_batch(
