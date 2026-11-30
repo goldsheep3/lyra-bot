@@ -5,7 +5,7 @@ from ..utils.models import MaiChart, MaiChartAch, MaiData, Server, MaiB50Data
 from ._refactoring import _mlist as _query, b50 as _b50
 
 
-async def get_b50_data(qq: int, scope: ServerScope = ServerScope.CN, *, provider: Optional[str] = None, current_version: Optional[int] = None, special_tag: Optional[str] = None) -> MaiB50Data:
+async def get_b50_data(*, qq: int, scope: ServerScope = ServerScope.CN, provider: Optional[str] = None, current_version: Optional[int] = None, special_tag: Optional[str] = None) -> MaiB50Data:
     """获取 B50 曲目列表。
 
     Args:

@@ -67,11 +67,11 @@ def _normalize_device_name(device_name: Optional[str]) -> str:
     return normalized[:128]
 
 
-async def _revoke_user_token(user_id: int, *, now: datetime, session: AsyncSession) -> None:
+async def _revoke_user_token(*, qq: int, now: datetime, session: AsyncSession) -> None:
     rows = (
         await session.execute(
             select(db.MaiSync).where(
-                db.MaiSync.qq == user_id,
+                db.MaiSync.qq == qq,
                 db.MaiSync.token_revoked.is_(False),
             )
         )
@@ -108,7 +108,7 @@ async def exchange_pairing_code2(
 
     pairing.pairing_used_at = now
 
-    await _revoke_user_token(pairing.qq, now=now, session=session)
+    await _revoke_user_token(qq=pairing.qq, now=now, session=session)
 
     plain_token = _generate_access_token()
     token_hash = _hash_text(plain_token)

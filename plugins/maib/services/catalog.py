@@ -85,7 +85,7 @@ def _song_to_utils(
     keyword: Optional[str] = None,
 ) -> MaiData:
     """转换 db 对象为 utils 对象，如有则尝试加载成绩或匹配别名"""
-    maidata = song.to_utils(achs_user_id=qq)
+    maidata = song.to_utils(qq=qq)
     if keyword is None or song.title.lower() == keyword.lower():
         return maidata
 

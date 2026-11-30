@@ -272,7 +272,7 @@ class MaiChart(Model):
             notes=notes,
         )
 
-    def to_utils(self, qq: Optional[int] = None) -> utils.MaiChart:
+    def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiChart:
         maichart = utils.MaiChart(
             shortid=self.shortid,
             difficulty=self.difficulty,
@@ -385,7 +385,7 @@ class MaiData(Model):
         self.charts.sort(key=lambda c: c.difficulty)
         return self.charts
 
-    def to_utils(self, achs_user_id: Optional[int] = None) -> utils.MaiData:
+    def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiData:
         zip_path = Path(self.zip_path) if self.zip_path else None
         img_path = Path(self.img_path) if self.img_path else Path("bg.png")
 
@@ -411,7 +411,7 @@ class MaiData(Model):
             aliases=[alias.to_utils() for alias in self.aliases],
         )
         for chart in self.charts:
-            maidata.set_chart(chart.to_utils(qq=achs_user_id))
+            maidata.set_chart(chart.to_utils(qq=qq))
         return maidata
 
 
