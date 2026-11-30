@@ -10,21 +10,9 @@ from .._models import MaiData, MaiChart, MaiChartAch, MaiAlias, MaiIDMap
 
 
 __all__ = [
-    # 获取需要 remap 的新旧 shortid 元组映射列表
-    "get_pending_mappings",
     # 执行 shortid 重映射
     "resolve_id_mapping",    
 ]
-
-
-async def get_pending_mappings(*, session: Optional[AsyncSession] = None) -> Sequence[tuple[int, int]]:
-    """返回所有 mapped_id 不为 None 的待处理映射 (original_id, mapped_id)。"""
-    async def _query(session: AsyncSession):
-        stmt = select(MaiIDMap).where(MaiIDMap.mapped_id != None)
-        rows = (await session.execute(stmt)).scalars().all()
-        return cast(Sequence[tuple[int, int]], [(r.original_id, r.mapped_id) for r in rows])
-    return await execute_func.select(_query, session=session)
-
 
 async def resolve_id_mapping(original_id: int, mapped_id: int, *, session: Optional[AsyncSession] = None):
     """对单个 original_id -> mapped_id 执行迁移。"""

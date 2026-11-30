@@ -1,11 +1,25 @@
-from typing import Sequence
+from typing import Sequence, NamedTuple
 
+from sqlalchemy import select
+from nonebot_plugin_datastore import create_session as get_session
+
+from .. import _models as db
 from .._refactoring import _id_remapper as _idmap
 
 
-async def get_pending_mappings() -> Sequence[tuple[int, int]]:
+class IDMapping(NamedTuple):
+    original_id: int
+    mapped_id: int
+
+
+async def get_pending_mappings() -> Sequence[IDMapping]:
     """返回所有待处理的 shortid 映射。"""
-    return await _idmap.get_pending_mappings()
+    async with get_session() as session:
+        stmt = select(db.MaiIDMap.original_id, db.MaiIDMap.mapped_id).where(
+            db.MaiIDMap.mapped_id.is_not(None)
+        )
+        rows = (await session.execute(stmt)).all()
+        return [IDMapping(original_id, mapped_id) for original_id, mapped_id in rows]
 
 
 async def resolve_mapping(original_id: int, mapped_id: int):

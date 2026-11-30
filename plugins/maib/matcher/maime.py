@@ -103,8 +103,6 @@ async def aime_lost(
             aime = await services.aime.find_by_access4(normalized)
     except services.aime.AimeNotFoundError:
         await matcher.finish(await reply("maime.lost.error.not_found"))
-    except services.aime.AimeNotLinkedError:
-        await matcher.finish(await reply("maime.lost.error.not_link"))
     except services.aime.AimeMultipleFoundError:
         await matcher.finish(await reply("maime.lost.error.multiple_found"))
     except Exception:
