@@ -299,7 +299,11 @@ def _parse_changed_files(
             bpm = int(float(raw_metadata.get("wholebpm") or raw_metadata.get("bpm") or 0))
             artist = raw_metadata.get("artist", "")
             genre = _parse_genre(raw_metadata.get("genre", ""))
-            cabinet = raw_metadata.get("cabinet")
+            cabinet = raw_metadata.get("cabinet", "").upper().strip()
+            if cabinet.strip() in ["DELUXE", "でらっくす"]:
+                cabinet = "DX"
+            elif cabinet.strip() in ["STANDARD", "スタンダード", "标准"]:
+                cabinet = "SD"
             if cabinet not in ['SD', 'DX']:
                 cabinet = 'SD' if shortid < 10000 else 'DX'
             assert cabinet == 'SD' or cabinet == 'DX', f"Invalid cabinet: {cabinet}"
@@ -334,8 +338,12 @@ def _parse_changed_files(
                     except KeyError:
                         logger.warning(f"[fetch 3/7] {file} 缺少 {inote_key} 键")
                         continue
-                    snc = utils.SimaiNoteCount(inote).process()
-                    t, h, s, to, b = snc.to_tuple()
+                    try:
+                        snc = utils.SimaiNoteCount(inote).process()
+                        t, h, s, to, b = snc.to_tuple()
+                    except Exception:
+                        logger.exception(f"[fetch 3/7] {file} 的 Note 数解析失败")
+                        t, h, s, to, b = 0, 0, 0, 0, 0
                     chart: MaiChartDict = {
                         "chartid": chartid,
                         "lv_jp": lv_jp,
@@ -387,7 +395,7 @@ async def _sync_changed_charts(
         return False
 
     try:
-       await services.maintenance.catalog.sync_song_library(songs)
+        await services.maintenance.catalog.sync_song_library(songs)
     except Exception:
         logger.exception(f"[fetch 3/7] 数据库同步失败")
         return False
