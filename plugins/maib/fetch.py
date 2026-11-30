@@ -166,7 +166,7 @@ def _parse_changed_files(
             else:
                 cabinet = 'SD' if shortid < 10000 else 'DX'
             version_jp = Versions.find_id(raw_metadata.get("version", ""), default=-1)
-            converter = raw_metadata.get("ChartConvertTool", "")
+            provider = raw_metadata.get("ChartConvertTool") or raw_metadata.get("ChartConvert") or "unknown"
             is_utage = (shortid > 100000) or bool(raw_metadata.get("lv_7", "").strip())
             utage_tag = " "
             is_buddy = False
@@ -223,7 +223,7 @@ def _parse_changed_files(
                 genre=genre,
                 cabinet=cabinet,
                 version_jp=version_jp,
-                converter=converter,
+                provider=provider,
                 zip_path=file,
                 is_utage=is_utage,
                 utage_tag=utage_tag,

@@ -36,7 +36,7 @@ class MaiDataDict(TypedDict):
     genre: int
     cabinet: Literal['SD', 'DX']
     version_jp: int
-    converter: str
+    provider: str
     zip_path: str
     is_utage: bool
     utage_tag: str
@@ -119,6 +119,8 @@ async def sync_song_library(songs: Mapping[int, MaiDataDict]) -> None:
                 existing_charts: dict[int, db.MaiChart] = {}
                 target = maidata
             else:
+                if existing.zip_path != payload["zip_path"]:
+                    existing.img_path = payload["zip_path"] + "/bg.png"
                 for k, v in payload.items():
                     if k in {"shortid", *_PAYLOAD_MAIDATA_SKIP}:
                         continue
