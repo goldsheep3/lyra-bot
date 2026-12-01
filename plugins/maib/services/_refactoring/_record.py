@@ -1,7 +1,7 @@
 """services/record.py 成绩记录 CRUD 与聚合操作"""
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Optional, Sequence, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ... import utils
 from ...utils.enums import Server
 from ._tool import execute_func
-from ._minfo import get_mdt
 from .._models import MaiData, MaiRecord
 
 
@@ -20,8 +19,11 @@ __all__ = [
 ]
 
 
-# TODO
-_RecordKey = tuple[int, int, Server]
+# TODO -> ChartID
+class _RecordKey(NamedTuple):
+    shortid: int
+    difficulty: int
+    server: Server
 
 
 def _merge_ach(target: utils.MaiChartAch, source: MaiRecord) -> utils.MaiChartAch:
@@ -42,7 +44,8 @@ def _merge_ach(target: utils.MaiChartAch, source: MaiRecord) -> utils.MaiChartAc
 
 
 async def _resolve_shortid(title: str, cabinet: str, *, session: AsyncSession) -> tuple[Optional[int], str]:
-    song_list = await get_mdt.title(title, way='title', session=session)
+    from ..catalog import _search_maidata_wothout_ach as search_maidata
+    song_list = await search_maidata(title, mode='title', session=session)
     if len(song_list) == 0:
         return None, f"{title}[{cabinet}]"
 
@@ -80,7 +83,7 @@ async def add_record_batch(
                 if unmatched not in unmatched_items:
                     unmatched_items.append(unmatched)
             else:
-                affected_keys.add((shortid, record.difficulty, record.server))
+                affected_keys.add(_RecordKey(shortid, record.difficulty, record.server))
 
             resolved_rows.append({
                 "user_id": user_id,
@@ -167,7 +170,7 @@ async def get_record_achs(
         for row in rows:
             if row.shortid is None:
                 continue
-            key = (row.shortid, row.difficulty, row.server)
+            key = _RecordKey(row.shortid, row.difficulty, row.server)
             if key not in key_set:
                 continue
 
@@ -216,7 +219,7 @@ async def backfill_record_shortids(
                 continue
             record.shortid = shortid
             affected.setdefault(record.user_id, set()).add(
-                (shortid, record.difficulty, record.server)
+                _RecordKey(shortid, record.difficulty, record.server)
             )
         return affected
 

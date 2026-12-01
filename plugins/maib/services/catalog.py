@@ -209,6 +209,22 @@ async def _search_maidata(
     return [_song_to_utils(song, qq=qq, keyword=keyword) for song in songs]
 
 
+async def _search_maidata_wothout_ach(
+    keyword: str,
+    *,
+    mode: SearchMode,
+    session: AsyncSession,
+) -> list[MaiData]:
+    return await _search_maidata(
+        keyword,
+        qq=None,
+        scope=ServerScope.CN,
+        provider=None,
+        mode=mode,
+        session=session,
+    )
+
+
 # ====== Public API ======
 
 __all__ = [
