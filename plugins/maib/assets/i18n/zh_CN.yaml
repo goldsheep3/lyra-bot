@@ -88,6 +88,7 @@ alias:
     success: "成功为 {shortid} 删除别名【{alias}】！"
     failed:
       unknown: "删除别名时遇到了未知问题，请稍后再试~"
+  invalid_command: "想对别名做什么owo如果是添加的话，用「添加别名 id11951 科学」就可以了喔"
 
 # b50
 b50:

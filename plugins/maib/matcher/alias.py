@@ -53,35 +53,37 @@ async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = Rege
         await matcher.finish(await reply("link.get_more_info"))
         return
 
+    msg = ""
     if action in ("添加",):
-        add_status = await services.alias.add_alias(short_id, alias, qq=qq)
-        if add_status == "missing":
-            await matcher.finish(await reply("info.invalid_id"))
-            return
-        elif add_status == "exists":
-            await matcher.finish(await reply("alias.add.already_exists"))
-            return
-        elif add_status == "success":
-            await matcher.finish(await reply("alias.add.success", shortid=str(short_id), alias=alias))
-            return
+        try:
+            await services.alias.add_alias(short_id, alias, qq=qq)
+        except services.alias.AliasNotFoundSongError:
+            msg = await reply("info.invalid_id")
+        except services.alias.AliasExistsError:
+            msg = await reply("alias.add.already_exists")
+        except services.alias.AliasError:
+            msg = await reply("alias.add.failed.unknown")
         else:
-            await matcher.finish(await reply("alias.add.failed.unknown"))
-            return
+            msg = await reply("alias.add.success",
+                              shortid=str(short_id), alias=alias)
 
     elif action in ("删除",):
-        del_status = await services.alias.remove_alias(short_id, alias, qq=qq)
-        if del_status == "missing":
-            await matcher.finish(await reply("info.invalid_id"))
-            return
-        elif del_status == "not_exists":
-            await matcher.finish(await reply("alias.remove.not_found"))
-            return
-        elif del_status == "not_owner":
-            await matcher.finish(await reply("alias.remove.not_owner"))
-            return
-        elif del_status == "success":
-            await matcher.finish(await reply("alias.remove.success", shortid=str(short_id), alias=alias))
-            return
+        try:
+            await services.alias.remove_alias(short_id, alias, qq=qq)
+        except services.alias.AliasNotFoundSongError:
+            msg = await reply("info.invalid_id")
+        except services.alias.AliasNotExistsError:
+            msg = await reply("alias.remove.not_found")
+        except services.alias.AliasNotOwnerError:
+            msg = await reply("alias.remove.not_owner")
+        except services.alias.AliasError:
+            msg = await reply("alias.remove.failed.unknown")
         else:
-            await matcher.finish(await reply("alias.remove.failed.unknown"))
-            return
+            msg = await reply("alias.remove.success",
+                              shortid=str(short_id), alias=alias)
+
+    else:
+        msg = await reply("alias.invalid_command")
+
+    await matcher.finish(msg)
+    return
