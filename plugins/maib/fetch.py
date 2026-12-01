@@ -272,7 +272,7 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-async def _build_cn_update_lists(
+def _build_cn_update_lists(
     sy_data: Sequence[network.diving_fish.MusicDataUnit]
 ) -> tuple[list[VersionUpdate], list[LevelUpdate]]:
     """从水鱼数据中构建国服版本和定数更新列表"""   
@@ -283,8 +283,8 @@ async def _build_cn_update_lists(
         if not isinstance(sy_item, Mapping):
             continue
 
-        sid = _safe_int(sy_item.get("id"))
-        if sid <= 0:
+        shortid = _safe_int(sy_item.get("id"))
+        if shortid <= 0:
             continue
 
         basic_info = sy_item.get("basic_info", {})
@@ -293,18 +293,46 @@ async def _build_cn_update_lists(
         if version >= 0:
             cn_version = mapping_jp_to_cn(version)
             if cn_version is not None:
-                version_update_list.append(VersionUpdate(shortid=sid, version=cn_version))
+                version_update_list.append(VersionUpdate(shortid=shortid, version=cn_version))
         ds_list = sy_item.get("ds", [])
         if not isinstance(ds_list, Iterable) or isinstance(ds_list, (str, bytes)):
             continue
         for diff, level in enumerate(ds_list, start=2):
             try:
-                chartid = ChartID(shortid=sid, difficulty=diff)
+                chartid = ChartID(shortid=shortid, difficulty=diff)
                 level_update_list.append(LevelUpdate(chartid=chartid, level=float(level)))
             except (TypeError, ValueError):
                 continue
-
     return version_update_list, level_update_list
+
+def _build_fit_update_list(stat_datas: network.diving_fish.ChartStats) -> list[LevelUpdate]:
+    """从水鱼数据中构建拟合定数更新列表"""
+    charts = stat_datas.get("charts")
+    if not isinstance(charts, dict):
+        logger.info("[fetch 6/7] 水鱼拟合定数数据格式异常")
+        return []
+    updates: list[LevelUpdate] = []
+    for sid, stats in charts.items():
+        shortid = _safe_int(sid)
+        if shortid < 0:
+            continue
+        if not isinstance(stats, list):
+            logger.warning(f"[fetch 6/7] {shortid} 拟合数据格式异常")
+            continue
+        for diff, stat in enumerate(stats, start=2):
+            fit_level = stat.get("fit_diff")
+            if fit_level is None:
+                continue
+            try:
+                level = float(fit_level)
+            except (ValueError, TypeError):
+                logger.warning(f"[fetch 6/7] 解析 {shortid} 的拟合定数 {fit_level} 失败")
+                continue
+            updates.append(LevelUpdate(
+                chartid=ChartID(shortid=shortid, difficulty=diff),
+                level=level
+            ))
+    return updates
 
 
 async def _sync_cn_metadata(data_dir: Path, *, force: bool) -> None:
@@ -318,7 +346,7 @@ async def _sync_cn_metadata(data_dir: Path, *, force: bool) -> None:
         logger.info("[fetch 5/7] 国服版本和定数数据无变化")
         return
 
-    version_update_list, level_update_list = await _build_cn_update_lists(music_data["data"])
+    version_update_list, level_update_list = _build_cn_update_lists(music_data["data"])
     if not version_update_list and not level_update_list:
         logger.warning("[fetch 5/7] 解析水鱼数据失败")
         return
@@ -341,35 +369,14 @@ async def _sync_synh_levels() -> None:
         logger.info("[fetch 6/7] 未获取到水鱼拟合定数数据")
         return
 
-    charts = chart_stats.get("charts", {}) if isinstance(chart_stats, Mapping) else {}
-    if not isinstance(charts, Mapping):
-        logger.info("[fetch 6/7] 水鱼拟合定数数据格式异常")
-        return
-
-    synh_list: list[dict[str, float]] = []
-    for shortid, sy_stats in charts.items():
-        sid = _safe_int(shortid)
-        if sid <= 0 or not isinstance(sy_stats, Iterable) or isinstance(sy_stats, (str, bytes)):
-            continue
-        for diff, stat in enumerate(sy_stats, start=2):
-            if not isinstance(stat, Mapping):
-                continue
-            try:
-                synh_list.append({
-                    "shortid": sid,
-                    "difficulty": diff,
-                    "level": float(stat.get("fit_diff", 0)),
-                })
-            except (TypeError, ValueError):
-                continue
-
-    if not synh_list:
+    updates = _build_fit_update_list(chart_stats)
+    if not updates:
         logger.info("[fetch 6/7] 未解析到可同步的拟合定数")
         return
 
     try:
-        await services.maintenance.catalog.apply_fit_levels(synh_list)
-        logger.info(f"[fetch 6/7] 已同步 {len(synh_list)} 条水鱼拟合定数")
+        await services.maintenance.catalog.apply_fit_levels(updates)
+        logger.info(f"[fetch 6/7] 已同步 {len(updates)} 条水鱼拟合定数")
     except Exception:
         logger.exception(f"[fetch 6/7] 更新水鱼拟合定数数据失败")
 

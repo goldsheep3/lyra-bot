@@ -1,7 +1,6 @@
 from typing import TypedDict, NamedTuple, Sequence, Literal, Mapping
 
-from ...utils.models import MaiData, Server, SLevelSource
-from .._refactoring import _fetch
+from ...utils.models import Server, SLevelSource
 
 from sqlalchemy import Table, select, update, bindparam
 from sqlalchemy.orm import selectinload
@@ -56,21 +55,6 @@ assert _EXPECTED_CHART_KEYS <= _MAICHART_ORM_COLS, (
     f"MaiChartDict 的 key（去掉 chartid）不是 ORM 列: {_EXPECTED_CHART_KEYS - _MAICHART_ORM_COLS}"
 )
 
-
-async def sync_song_library_old(songs: Sequence[MaiData]) -> None:
-    """
-    同步乐曲数据库。
-
-    Args:
-        songs: 用于覆盖同步的乐曲 DTO 列表。
-    """
-    if not songs:
-        return
-
-    orm_songs = [db.MaiData.from_utils(song) for song in songs]
-    async with get_session() as session:
-        await _fetch.sync_mdt_list(orm_songs, session=session)
-        await session.commit()
 
 def _payload_to_maidata(payload: MaiDataDict) -> db.MaiData:
     p = payload.copy()
@@ -229,15 +213,18 @@ async def apply_cn_metadata(version_updates: Sequence[VersionUpdate], level_upda
             )
         await session.commit()
 
-
-async def apply_fit_levels(data: list[dict]) -> None:
+async def apply_fit_levels(updates: list[LevelUpdate]) -> None:
     """应用拟合定数更新。
 
     Args:
-        data: 拟合定数数据列表。
+        updates: 拟合定数更新。
     """
-    return await _fetch.set_mct_level_batch(data=data, source=SLevelSource.FIT)
+    if not updates:
+        return
 
+    async with get_session() as session:
+        await _apply_levels(updates, SLevelSource.FIT, session=session)
+        await session.commit()
 
 async def has_song_library() -> bool:
     """检查乐曲数据库是否存在数据。"""
