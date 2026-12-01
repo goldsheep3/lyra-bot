@@ -40,10 +40,10 @@ ad:
         可以下载当前数据库中存在的 Simai 谱面文件
         可以直接回复任何 bot 消息中，包含谱面 id 数字的消息自动获取 id
         [ADX|ZIP] 选择谱面文件格式，默认为 AstroDX 可直接读取的 .adx
-  no_maidata: "没有找到id为{short_id}的谱面的数据！可能还没被收录，请联系监护人确认喔qwq"
+  no_maidata: "没有找到id为{shortid}的谱面的数据！可能还没被收录，请联系监护人确认喔qwq"
   bad_id: "请提供正确的乐曲 ID 哦qwq"
   no_chart_file: "谱面文件不存在！可能还没被收录，请联系监护人确认喔qwq"
-  prepare: "请稍候——小梨开始准备 id{target_short_id} 的谱面文件啦！"
+  prepare: "请稍候——小梨开始准备 id{shortid} 的谱面文件啦！这个谱面包大概{size}喔"
   error: "小梨在处理谱面文件时遇到了问题，请联系监护人确认喔qwq"
   warn:
     no_folder: |-

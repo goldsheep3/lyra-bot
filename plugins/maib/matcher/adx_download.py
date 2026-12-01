@@ -247,9 +247,9 @@ async def adx_download_handled(
 
     raw_short_id, archive_type = groups
     archive_type = archive_type.strip().lower()
-    target_short_id: Optional[int] = int(raw_short_id) if raw_short_id.isdigit() else None
+    target_shortid: Optional[int] = int(raw_short_id) if raw_short_id.isdigit() else None
 
-    if target_short_id is None:
+    if target_shortid is None:
         # 未显式指定 ID，尝试从回复消息中提取
         replied_text = None
         if isinstance(event, OneBotV11MessageEvent):
@@ -261,34 +261,37 @@ async def adx_download_handled(
 
         if replied_text:
             if match := re.search(r"(\d+)", replied_text):
-                target_short_id = int(match.group(1))
+                target_shortid = int(match.group(1))
 
-    if target_short_id is None:
+    if target_shortid is None:
         # 仍然未找到 ID，视为误触
         # **大家当做无事发生**
         return
 
-    if not (0 < target_short_id < 999999):
+    if not (0 < target_shortid < 999999):
         # ID 不合法
         await matcher.finish(await reply("ad.bad_id"))
         return
 
-    maidata: Optional[MaiData] = await services.catalog.get_maidata(target_short_id)
+    maidata: Optional[MaiData] = await services.catalog.get_maidata(target_shortid)
     if maidata is None:
-        await matcher.finish(await reply("ad.no_maidata", short_id=target_short_id))
+        await matcher.finish(await reply("ad.no_maidata", shortid=target_shortid))
         return
 
     chart_file_path = maidata.get_zip_path()
     if chart_file_path is None or not chart_file_path.exists():
-        await matcher.finish(await reply("ad.no_chart_file", short_id=target_short_id))
+        await matcher.finish(await reply("ad.no_chart_file", short_id=target_shortid))
         return
 
-    # 开始着手上传
-    await matcher.send(await reply("ad.prepare", target_short_id=target_short_id))
-    
     file_ext = "zip" if "zip" in archive_type else "adx"
-    file_name = f"{target_short_id}.{file_ext}"
+    file_name = f"{target_shortid}.{file_ext}"
     title = maidata.title
+    size = chart_file_path.stat().st_size
+    size_mb = round(chart_file_path.stat().st_size / (1024 * 1024), 2)
+
+    # 开始着手上传
+    await matcher.send(await reply("ad.prepare",
+                                   shortid=target_shortid, size=f"{size_mb}MB"))
 
     if isinstance(event, OneBotV11MessageEvent) and isinstance(bot, OneBotV11Bot):
         # OneBotV11
@@ -300,7 +303,7 @@ async def adx_download_handled(
                 qq_group=event.group_id,
                 file_name=file_name,
                 file_path=chart_file_path,
-                file_size=chart_file_path.stat().st_size,
+                file_size=size,
                 folder=folder,
             )
             if e is not None:
@@ -351,7 +354,7 @@ async def adx_download_handled(
         e = await telegram_upload(
             bot=bot,
             chat_id=chat_id,
-            shortid=target_short_id,
+            shortid=target_shortid,
             file_name=file_name,
             file_path=chart_file_path
         )

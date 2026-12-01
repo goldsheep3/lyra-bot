@@ -40,10 +40,10 @@ ad:
         Downloads a Simai chart file available in the current database
         You can also reply to any bot message containing a numeric chart ID to retrieve it automatically
         [ADX|ZIP] selects the chart-file format; the default is .adx, which AstroDX can read directly
-  no_maidata: "No chart data found for id {short_id}! It may not have been indexed yet. Please contact the guardian to confirm qwq"
+  no_maidata: "No chart data found for id {shortid}! It may not have been indexed yet. Please contact the guardian to confirm qwq"
   bad_id: "Please provide a valid song ID qwq"
   no_chart_file: "Chart file does not exist! It may not have been indexed yet. Please contact the guardian to confirm qwq"
-  prepare: "Please wait——Lyra is preparing the chart file for id {target_short_id}!"
+  prepare: "Please wait——Lyra is preparing the chart file for id {shortid}!"
   error: "Lyra encountered a problem while processing the chart file. Please contact the guardian to confirm qwq"
   warn:
     no_folder: |-
