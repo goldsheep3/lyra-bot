@@ -320,13 +320,13 @@ def _build_fit_update_list(stat_datas: network.diving_fish.ChartStats) -> list[L
             logger.warning(f"[fetch 6/7] {shortid} 拟合数据格式异常")
             continue
         for diff, stat in enumerate(stats, start=2):
-            fit_level = stat.get("fit_diff")
-            if fit_level is None:
-                continue
             try:
+                fit_level = stat.get("fit_diff")
+                if fit_level is None:
+                    continue
                 level = float(fit_level)
             except (ValueError, TypeError):
-                logger.warning(f"[fetch 6/7] 解析 {shortid} 的拟合定数 {fit_level} 失败")
+                logger.warning(f"[fetch 6/7] 解析 {shortid} 的拟合定数失败")
                 continue
             updates.append(LevelUpdate(
                 chartid=ChartID(shortid=shortid, difficulty=diff),

@@ -119,10 +119,9 @@ class DivingFish:
                 data_cache_path.write_bytes(orjson.dumps(data))
                 if new_etag:
                     etag_cache_path.write_text(new_etag, encoding="utf-8")
-                return MusicData(data=data, updated=True)
             except Exception as e:
                 logger.error(f"Failed to parse or save new data: {e}")
-                return MusicData(data=data, updated=False)
+            return MusicData(data=data, updated=True)
         
         # 其他状态码，尝试读取本地缓存
         if data_cache_path.exists():
