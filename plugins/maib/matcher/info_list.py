@@ -125,7 +125,9 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
         # 目前不兼容 ALL 混合模式
         await matcher.finish(await reply("b50.all_not_supported"))
         return
-    b50_data = await services.query.get_b50_data(qq=target_qq, scope=scope)
+    else:
+        server = scope.to_server()
+    b50_data = await services.query.get_b50(qq=target_qq, server=server)
 
     if not (b50_data.b35 or b50_data.b15):
         # 无谱面数据
@@ -136,7 +138,7 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
         return
 
     # 绘制 b50
-    img = image_gen.draw_b50_data(
+    img = image_gen.draw_b50_data_lmai(
         b50_data,
         username=maiuser.username,
         avatar=await network.get_qq_avatar(target_qq, spec=100),

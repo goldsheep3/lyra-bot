@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ... import utils
-from ...utils.constants import DEFAULT_PROVIDER, LEGACY_DEFAULT_PROVIDER_BY_SERVER
+from ...utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ...utils.enums import Server
 from ._tool import execute_func
 from .._models import MaiChart, MaiChartAch, MaiUser
@@ -148,8 +148,8 @@ async def upd_ach_batch(
             existing_mca = existing_map.get((shortid, difficulty, target_server))
             if existing_mca is None:
                 incoming.update_at = datetime.now()
-                provider = incoming.provider or LEGACY_DEFAULT_PROVIDER_BY_SERVER.get(
-                    target_server, DEFAULT_PROVIDER
+                provider = incoming.provider or DEFAULT_PROVIDER.get(
+                    target_server, UNKNOWN_PROVIDER
                 )
                 session.add(
                     MaiChartAch.from_utils(incoming, chart_id=chart.id, provider=provider)

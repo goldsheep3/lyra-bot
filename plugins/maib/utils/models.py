@@ -15,9 +15,9 @@ from nonebot import logger
 from nonebot_plugin_localstore import get_plugin_data_dir
 
 from .calculator import get_dxrating, get_dxscore_max, get_dxscore_star_count, get_level_plus_line
-from .constants import DEFAULT_DATETIME
+from .constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
 from .map import Versions
-from .enums import Server, ServerScope, SLevelSource
+from .enums import Server, ServerScope, SLevelSource, B50SpecialTag
 from .type import Achievement
 
 from .. import config
@@ -450,7 +450,8 @@ class MaiB50Data:
     b35: list[tuple[MaiData, int]] = field(default_factory=list)
     b15: list[tuple[MaiData, int]] = field(default_factory=list)
     special_tag: Optional[str] = None
-    all_provider: AllStr = field(default_factory=_default_all_provider)
+    all_provider: AllStr = field(default_factory=
+                                 _default_all_provider)
     all_update_at: AllStr = field(default_factory=_default_all_update_at)
 
     @property
@@ -534,18 +535,35 @@ class MaiUser:
             raise KeyError(f"Invalid server: {server}")
         return ver
 
-    def set_current_version(self, server: Server, version: int):
-        """设置指定服务器的当前版本号"""
-        if server == Server.JP:
-            self.jp_current_version = version
-        elif server == Server.CN:
-            self.cn_current_version = version
 
-    # --- refactor:locales 计划移除 ---
-    def set_telegram_id(self, tid: int):
-        """TG | 设置用户的 Telegram ID"""
-        self.user_telegram_id = tid
+def _default_providers_factory() -> dict[Server, str]:
+    return {server: DEFAULT_PROVIDER[server] for server in Server}
 
-    def remove_telegram_id(self):
-        """TG | 移除用户的 Telegram ID"""
-        self.user_telegram_id = None
+class LMaiDXRatingEntry(TypedDict):
+    total: int
+    max: int
+    min: int
+
+class LMaiDXRatingData(TypedDict):
+    total: int
+    b35: LMaiDXRatingEntry
+    b15: LMaiDXRatingEntry
+
+@dataclass
+class LMaiB50AllData:
+    dxrating: LMaiDXRatingData
+    providers: dict[Server, str] = field(default_factory=_default_providers_factory)
+    special_tag: B50SpecialTag = B50SpecialTag.STANDARD
+    b35: list[tuple[MaiData, int]] = field(default_factory=list)
+    b15: list[tuple[MaiData, int]] = field(default_factory=list)
+
+@dataclass
+class LMaiB50Data:
+    dxrating: LMaiDXRatingData
+    current_version: int
+    server: Server
+    provider: str
+    update_at: datetime
+    special_tag: B50SpecialTag = B50SpecialTag.STANDARD
+    b35: list[tuple[MaiData, int]] = field(default_factory=list)
+    b15: list[tuple[MaiData, int]] = field(default_factory=list)

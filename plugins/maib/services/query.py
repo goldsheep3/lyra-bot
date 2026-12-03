@@ -1,21 +1,77 @@
 from typing import Optional, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
 
-from ..utils.enums import ServerScope
-from ..utils.models import MaiChart, MaiChartAch, MaiData, Server, MaiB50Data
+from sqlalchemy.ext.asyncio import AsyncSession
+from nonebot_plugin_datastore import create_session as get_session
+
+from ..utils.constants import DEFAULT_PROVIDER
+from ..utils.enums import Server, ServerScope, B50SpecialTag
+from ..utils.models import MaiChart, MaiChartAch, MaiData, MaiB50Data as mb50, LMaiB50Data, LMaiB50AllData, LMaiDXRatingData, LMaiDXRatingEntry
 from ._refactoring import _mlist as _query, b50 as _b50
 
 
-async def get_b50_data(*, qq: int, scope: ServerScope = ServerScope.CN, provider: Optional[str] = None, current_version: Optional[int] = None, special_tag: Optional[str] = None) -> MaiB50Data:
+async def get_b50_all(*, qq: int, providers: Optional[dict[Server, str]] = None) -> dict[Server, LMaiB50AllData]:
+    raise NotImplementedError("get_b50_all is not implemented yet. Please use get_b50_data for single server queries.")
+
+def _get_total_max_min_dxrating(entries: Sequence[tuple[MaiData, int]], server: Server) -> tuple[int, int, int]:
+    """计算总 DXRating、最大 DXRating、最小 DXRating"""
+    dxrating_list = []
+    for entry in entries:
+        chart = entry[0].get_chart(entry[1])
+        if chart is not None:
+            dxrating = chart.get_dxrating(server=server)
+            dxrating_list.append(dxrating)
+    total = sum(dxrating_list)
+    max_dxra = max(dxrating_list) if dxrating_list else 0
+    min_dxra = min(dxrating_list) if dxrating_list else 0
+    return total, max_dxra, min_dxra
+
+async def _get_b50_standard(*, qq: int, server: Server, provider: Optional[str] = None, current_version: Optional[int] = None,
+                            session: AsyncSession) -> LMaiB50Data:
+    result = await _b50._get_b50_data(qq=qq, server=server, provider=provider, current_version=current_version,
+                                      session=session, special_tag=B50SpecialTag.STANDARD)
+    dxrating_b35_total, dxrating_b35_max, dxrating_b35_min = _get_total_max_min_dxrating(result.b35, server)
+    dxrating_b15_total, dxrating_b15_max, dxrating_b15_min = _get_total_max_min_dxrating(result.b15, server)
+    dxrating_data = LMaiDXRatingData(
+        total=result.dxrating,
+        b35=LMaiDXRatingEntry(total=dxrating_b35_total, max=dxrating_b35_max, min=dxrating_b35_min),
+        b15=LMaiDXRatingEntry(total=dxrating_b15_total, max=dxrating_b15_max, min=dxrating_b15_min),
+    )
+    return LMaiB50Data(
+        dxrating=dxrating_data,
+        current_version=result.current_version,
+        server=server,
+        provider=result.provider,
+        update_at=datetime.fromisoformat(result.update_at),
+        special_tag=B50SpecialTag.STANDARD,
+        b35=result.b35,
+        b15=result.b15,
+    )
+
+async def get_b50(
+    *,
+    qq: int,
+    server: Server,
+    provider: Optional[str] = None,
+    current_version: Optional[int] = None,
+    special_tag: B50SpecialTag = B50SpecialTag.STANDARD,
+) -> LMaiB50Data:
     """获取 B50 曲目列表。
 
     Args:
         qq: 要查询的用户 QQ 号。
-        scope: 要查询的服务器范围，不支持 ``ALL``。
+        server: 要查询的服务器。
         provider: 可选的成绩数据提供方。
         current_version: 可选的当前版本 ID。
-        special_tag: 可选的特殊标签，用于区分成绩来源。
+        special_tag: 可选的特殊标签……？
     """
-    return await _b50.get_b50_data(qq, scope, provider=provider, current_version=current_version, special_tag=special_tag)
+    if special_tag == B50SpecialTag.STANDARD:
+        async with get_session() as session:
+            return await _get_b50_standard(qq=qq, server=server, provider=provider, current_version=current_version, session=session)
+    else:
+        raise NotImplementedError(f"Special tag {special_tag} is not implemented yet.")
 
 
 async def list_maidata_by_genre(genre: int, *, qq: Optional[int] = None) -> Sequence[MaiData]:

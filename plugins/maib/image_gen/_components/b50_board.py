@@ -8,7 +8,7 @@ from PIL import Image
 
 from ...utils import MaiB50Data, DXRatingData
 from ...utils.map import Versions
-from ...utils.models import MaiData
+from ...utils.models import MaiData, LMaiB50Data
 from ...utils.enums import UICode, Server, ServerScope
 from .. import color as Color
 from ..utils import MS, ImageManager
@@ -84,6 +84,39 @@ def draw_b50_board(
     result_img.close()
     return final_img
 
+def draw_b50_data_lmai(
+    data: LMaiB50Data,
+    *,
+    username: str = "maimai",
+    avatar: Optional[Union[bytes, Image.Image]] = None,
+    line_width: Literal[4, 5] = 5,
+    ms: MS = MS(),
+    ui_code: UICode | None = None,
+) -> Image.Image:
+    """逐字段解包单服 B50 DTO，并调用现有看板绘制入口。"""
+
+    server = data.server
+    dxrating_data = DXRatingData(
+        total=data.dxrating["total"],
+        b35_total=data.dxrating["b35"]["total"],
+        b15_total=data.dxrating["b15"]["total"],
+    )
+    if ui_code is None:
+        ui_code = UICode.CN if server is Server.CN else UICode.JP
+
+    return draw_b50_board(
+        data.b35,
+        data.b15,
+        dxrating_data=dxrating_data,
+        current_version=data.current_version,
+        updated=f"{data.update_at:%Y.%m.%d %H:%M:%S}",
+        server=server,
+        username=username,
+        avatar=avatar,
+        line_width=line_width,
+        ms=ms,
+        ui_code=ui_code,
+    )
 
 def draw_b50_data(
     data: MaiB50Data,

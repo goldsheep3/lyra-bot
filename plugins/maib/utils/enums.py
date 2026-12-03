@@ -11,6 +11,8 @@ __all__ = [
     "UICode",
     
     "Difficulty",
+    
+    "B50SpecialTag",
 ]
 
 
@@ -142,3 +144,9 @@ class Difficulty(IntEnum):
     MASTER = 5
     REMASTER = 6
     UTAGE = 7
+
+class B50SpecialTag(StrEnum):
+    STANDARD = ""  # b50: 一些真实但无趣的官方分数计算方式
+    # FIT = "fit"  # 拟合b50: 使用 level_fit 计算的 b50
+    # AP50 = "ap50"  # AP50: 选取对应版本范围内 AP/AP+ 进行计算的 b50
+    # ...敬请期待

@@ -7,8 +7,8 @@ from .enums import Server
 __all__ = [
     "DEFAULT_DATETIME",
     "ASSETS_PATH",
-    "LEGACY_DEFAULT_PROVIDER_BY_SERVER",
     "DEFAULT_PROVIDER",
+    "UNKNOWN_PROVIDER",
 ]
 
 
@@ -22,10 +22,10 @@ ASSETS_PATH = PLUGIN_BASE_PATH / "assets"
 
 
 # 各服务器历史默认成绩来源；成绩入库缺省 provider 时按此兜底
-LEGACY_DEFAULT_PROVIDER_BY_SERVER: dict[Server, str] = {
+DEFAULT_PROVIDER: dict[Server, str] = {
     Server.JP: "lyrasync-oto",
     Server.CN: "diving-fish",
 }
 
 # 无法确定来源时的兜底值（与 ORM 列默认保持一致）
-DEFAULT_PROVIDER = "unknown"
+UNKNOWN_PROVIDER = "unknown"

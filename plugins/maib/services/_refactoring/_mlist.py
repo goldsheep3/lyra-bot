@@ -11,9 +11,6 @@ from .._models import MaiData, MaiChart, MaiChartAch
 
 
 __all__ = [
-    # 便携导出
-    "get_b50",
-
     # `MaiData` <- 流派/版本筛选
     "get_mdt_list",
     # `MaiChart` <- 等级定数筛选
@@ -119,48 +116,6 @@ class get_mca_list:
         return await execute_func.select(_query, session=session)
 
     @staticmethod
-    async def b50(user_id: int, server: Server, cut_version: int,
-                  *, session: Optional[AsyncSession] = None) -> tuple[Sequence[MaiChartAch], Sequence[MaiChartAch]]:
-        """
-        通过 `user_id, server, cut_version` 获取 `MaiChartAch`（列表）（用于 best 50 生成）
-        Returns:
-        - b35 列表（版本 < cut_version，按 DX Rating 降序，最多 35 条）
-        - b15 列表（版本 >= cut_version，按 DX Rating 降序，最多 15 条）
-        """
-        async def _select(target: Literal["b35", "b15"], session: AsyncSession) -> Sequence[MaiChartAch]:
-            statement = (
-                select(MaiChartAch)
-                .join(MaiChartAch.chart)
-                .join(MaiChart.maidata)
-                .options(
-                    selectinload(MaiChartAch.chart)
-                    .selectinload(MaiChart.maidata)
-                    .selectinload(MaiData.charts),
-                )
-                .where(
-                    MaiChartAch.qq == user_id,
-                    MaiChartAch.server == server,
-                    MaiData.is_utage == False
-                )
-                .order_by(MaiChartAch.dxrating_cache.desc(), MaiChartAch.achievement.desc())
-            )
-
-            version_field = getattr(MaiData, server.version_field, MaiData.version_jp)
-            if target == "b35":
-                statement = statement.where(version_field < cut_version).limit(35)
-            elif target == "b15":
-                statement = statement.where(version_field >= cut_version).limit(15)
-            return (await session.execute(statement)).scalars().all()
-
-        async def _result(session: AsyncSession) -> tuple[Sequence[MaiChartAch], Sequence[MaiChartAch]]:
-            best35_achs = await _select("b35", session)
-            best15_achs = await _select("b15", session)
-            return best35_achs, best15_achs
-
-        return await execute_func.select(_result, session=session)
-
-
-    @staticmethod
     async def achievement(ach: float | tuple[float, float], server: Server, achs_user_id: int, allow_utage: bool = False,
                           *, session: Optional[AsyncSession] = None) -> Sequence[MaiChartAch]:
         """通过 完成率范围 获取 `MaiChartAch`（列表）"""
@@ -230,6 +185,3 @@ class get_mca_list:
 
         return await execute_func.select(_query, session=session)
 
-# --- 便携导出 ---
-
-get_b50 = get_mca_list.b50

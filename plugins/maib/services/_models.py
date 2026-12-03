@@ -11,7 +11,7 @@ from sqlalchemy import String, Integer, Float, BigInteger, DateTime, ForeignKey,
 from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, validates
 
 from .. import utils
-from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
+from ..utils.constants import DEFAULT_DATETIME, UNKNOWN_PROVIDER
 from ..utils.enums import Server
 
 
@@ -142,7 +142,7 @@ class MaiChartAch(Model):
         *,
         chart_id: int,
         dxrating: Optional[int] = None,
-        provider: str = DEFAULT_PROVIDER,
+        provider: str = UNKNOWN_PROVIDER,
     ) -> "MaiChartAch":
         return cls(
             shortid=_get(ach, "shortid"),
