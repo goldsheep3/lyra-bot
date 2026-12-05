@@ -1,84 +1,250 @@
 from typing import Optional, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
-from enum import StrEnum
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload, noload
 from nonebot_plugin_datastore import create_session as get_session
 
-from ..utils.enums import Server
-from ..utils.models import MaiChart, MaiChartAch, MaiData
-from ._refactoring import _mlist as _query
+from ..utils.enums import Server, ServerScope, SLevelSource
+from ..utils.models import ChartData, MaiData
+from ..utils.constants import DEFAULT_PROVIDER
 from .b50 import get_b50
+from . import _models as db
+from ._catalog import _single_server_filter, _multi_server_filter, _song_load_options
+
 
 __all__ = [
-    "get_b50",  # 从 b50 模块转发
+    "get_b50",  # 从 b50 模块导出
+
+    "get_song_by_genre",
+    "get_song_by_version",
+    "get_song_by_version_range",
+    "get_chart_by_level",
+    "get_chart_by_level_range",
+    "get_chart_by_achievement_range",
 ]
 
 
-
-async def list_maidata_by_genre(genre: int, *, qq: Optional[int] = None) -> Sequence[MaiData]:
-    """通过流派获取乐曲列表。
-
-    Args:
-        genre: 流派 ID。
-        qq: 可选的 QQ 号；提供时会附带该用户的成绩。
-    """
-    return [item.to_utils() for item in await _query.get_mdt_list.genre(genre, achs_user_id=qq)]
-
-
-async def list_maidata_by_version(ver: int | tuple[int, int], allow_utage: bool = False, *, qq: Optional[int] = None) -> Sequence[MaiData]:
-    """通过版本获取乐曲列表。
-
-    Args:
-        ver: 单个版本 ID，或版本 ID 的范围。
-        allow_utage: 是否包含宴会场谱面。
-        qq: 可选的 QQ 号；提供时会附带该用户的成绩。
-    """
-    return [item.to_utils() for item in await _query.get_mdt_list.version(ver, achs_user_id=qq, allow_utage=allow_utage)]
-
-
-async def list_charts_by_level(lv: float | tuple[float, float], server: Server, allow_utage: bool = False, *, qq: Optional[int] = None) -> Sequence[MaiChart]:
-    """通过难度获取谱面列表。
-
-    Args:
-        lv: 单个等级定数，或等级定数范围。
-        server: 查询定数使用的服务器。
-        allow_utage: 是否包含宴会场谱面。
-        qq: 可选的 QQ 号；提供时会附带该用户的成绩。
-    """
-    return [item.to_utils() for item in await _query.get_mct_list.level(lv, server, achs_user_id=qq, allow_utage=allow_utage)]
+def _chart_load_options(
+    *,
+    qq: Optional[int],
+    scope: ServerScope,
+    provider: str,
+) -> tuple:
+    """MaiChart 主查询预加载选项（同时覆盖自身 achs 与 maidata.charts.achs）"""
+    maidata_loader = selectinload(db.MaiChart.maidata)
+    if qq is None:
+        return (
+            noload(db.MaiChart.achs),
+            maidata_loader.selectinload(db.MaiData.charts).noload(db.MaiChart.achs),
+            maidata_loader.selectinload(db.MaiData.aliases),
+        )
+    if scope == ServerScope.ALL:
+        ach_cond = _multi_server_filter(qq=qq)
+    else:
+        ach_cond = _single_server_filter(qq=qq, server=scope.to_server(), provider=provider)
+    return (
+        selectinload(db.MaiChart.achs.and_(ach_cond)),
+        maidata_loader.selectinload(db.MaiData.charts).selectinload(db.MaiChart.achs.and_(ach_cond)),
+        maidata_loader.selectinload(db.MaiData.aliases),
+    )
 
 
-async def list_achievements_by_user(server: Server, allow_utage: bool = False, *, qq: int) -> Sequence[MaiChartAch]:
-    """通过用户获取成绩列表。
-
-    Args:
-        server: 要查询的服务器。
-        allow_utage: 是否包含宴会场谱面成绩。
-        qq: 要查询的用户 QQ 号。
-    """
-    return [item.to_utils() for item in await _query.get_mca_list.user(qq, server, allow_utage=allow_utage)]
+def _extract_dxrating(chart: db.MaiChart, *, qq: Optional[int]) -> int:
+    """从已按 scope/provider 过滤预加载的 chart.achs 中提取 dxrating"""
+    if qq is None or not chart.achs:
+        return 0
+    return max((ach.dxrating_cache for ach in chart.achs if ach.qq == qq), default=0)
 
 
-async def list_achievements_by_rate(ach: float | tuple[float, float], server: Server, allow_utage: bool = False, *, qq: int) -> Sequence[MaiChartAch]:
-    """通过达成率获取成绩列表。
+async def get_song_by_genre(
+    genre: int,
+    *,
+    qq: Optional[int] = None,
+    scope: ServerScope = ServerScope.CN,
+    provider: Optional[str] = None,
+) -> Sequence[MaiData]:
+    """通过流派获取乐曲列表"""
+    async with get_session() as session:
+        stmt = (
+            select(db.MaiData)
+            .where(db.MaiData.genre == genre)
+            .options(*_song_load_options(qq=qq, scope=scope, provider=provider))
+        )
+        db_maidata_list = (await session.execute(stmt)).scalars().all()
+        return [item.to_utils(qq=qq) for item in db_maidata_list]
 
-    Args:
-        ach: 单个达成率百分比，或达成率范围。
-        server: 要查询的服务器。
-        allow_utage: 是否包含宴会场谱面成绩。
-        qq: 要查询的用户 QQ 号。
-    """
-    return [item.to_utils() for item in await _query.get_mca_list.achievement(ach, server, qq, allow_utage=allow_utage)]
+
+def _version_stmt(
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    server: Server = Server.CN,
+    provider: Optional[str] = None,
+):
+    stmt = (
+        select(db.MaiData)
+        .options(*_song_load_options(qq=qq, scope=ServerScope.from_server(server), provider=provider))
+        .order_by(getattr(db.MaiData, server.version_field).desc(), db.MaiData.shortid.asc())
+    )
+    if not allow_utage:
+        stmt = stmt.where(db.MaiData.is_utage == False)
+    return stmt
 
 
-async def list_achievements_by_dxrating(dxra: float | tuple[float, float], server: Server, *, qq: int) -> Sequence[MaiChartAch]:
-    """通过 DX Rating 获取成绩列表。
+async def get_song_by_version(
+    version: int,
+    server: Server,
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    provider: Optional[str] = None,
+) -> Sequence[MaiData]:
+    """通过版本获取乐曲列表"""
+    async with get_session() as session:
+        stmt = (
+            _version_stmt(allow_utage=allow_utage, qq=qq, server=server, provider=provider)
+            .where(getattr(db.MaiData, server.version_field) == version)
+        )
+        db_maidata_list = (await session.execute(stmt)).scalars().all()
+        return [item.to_utils(qq=qq) for item in db_maidata_list]
 
-    Args:
-        dxra: 单个 DX Rating，或 DX Rating 范围。
-        server: 要查询的服务器。
-        qq: 要查询的用户 QQ 号。
-    """
-    return [item.to_utils() for item in await _query.get_mca_list.dxrating(dxra, server, qq)]
+
+async def get_song_by_version_range(
+    min_version: int,
+    max_version: int,
+    server: Server,
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    provider: Optional[str] = None,
+) -> Sequence[MaiData]:
+    """通过版本范围获取乐曲列表"""
+    async with get_session() as session:
+        stmt = (
+            _version_stmt(allow_utage=allow_utage, qq=qq, server=server, provider=provider)
+            .where(getattr(db.MaiData, server.version_field).between(min_version, max_version))
+        )
+        db_maidata_list = (await session.execute(stmt)).scalars().all()
+        return [item.to_utils(qq=qq) for item in db_maidata_list]
+
+
+def _level_stmt(
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    scope: ServerScope = ServerScope.CN,
+    provider: Optional[str] = None,
+):
+    provider = provider or DEFAULT_PROVIDER[scope.to_server()]
+    stmt = (
+        select(db.MaiChart)
+        .options(*_chart_load_options(qq=qq, scope=scope, provider=provider))
+    )
+    if not allow_utage:
+        stmt = stmt.join(db.MaiChart.maidata).where(db.MaiData.is_utage == False)
+    return stmt
+
+
+async def get_chart_by_level(
+    level: float,
+    source: SLevelSource,
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    scope: ServerScope = ServerScope.CN,
+    provider: Optional[str] = None,
+) -> Sequence[ChartData]:
+    """通过等级获取谱面列表"""
+    level_field = getattr(db.MaiChart, source.lv_field)
+    async with get_session() as session:
+        stmt = (
+            _level_stmt(allow_utage=allow_utage, qq=qq, scope=scope, provider=provider)
+            .where(level_field == level)
+            .order_by(level_field.desc(), db.MaiChart.shortid.asc(), db.MaiChart.difficulty.asc())
+        )
+        db_chart_list = (await session.execute(stmt)).scalars().all()
+        return [
+            ChartData(
+                maidata=item.maidata.to_utils(qq=qq),
+                difficulty=item.difficulty,
+                dxrating=_extract_dxrating(item, qq=qq),
+            )
+            for item in db_chart_list
+        ]
+
+
+async def get_chart_by_level_range(
+    min_level: float,
+    max_level: float,
+    source: SLevelSource,
+    allow_utage: bool = False,
+    *,
+    qq: Optional[int] = None,
+    scope: ServerScope = ServerScope.CN,
+    provider: Optional[str] = None,
+) -> Sequence[ChartData]:
+    """通过等级范围获取谱面列表"""
+    level_field = getattr(db.MaiChart, source.lv_field)
+    async with get_session() as session:
+        stmt = (
+            _level_stmt(allow_utage=allow_utage, qq=qq, scope=scope, provider=provider)
+            .where(level_field.between(min_level, max_level))
+            .order_by(level_field.desc(), db.MaiChart.shortid.asc(), db.MaiChart.difficulty.asc())
+        )
+        db_chart_list = (await session.execute(stmt)).scalars().all()
+        return [
+            ChartData(
+                maidata=item.maidata.to_utils(qq=qq),
+                difficulty=item.difficulty,
+                dxrating=_extract_dxrating(item, qq=qq),
+            )
+            for item in db_chart_list
+        ]
+
+
+async def get_chart_by_achievement_range(
+    min_achievement: int,
+    max_achievement: int,
+    server: Server,
+    *,
+    qq: int,
+    provider: Optional[str] = None,
+    allow_utage: bool = False,
+) -> Sequence[ChartData]:
+    """通过完成率范围获取谱面列表"""
+    ach_cond = _single_server_filter(qq=qq, server=server, provider=provider)
+    async with get_session() as session:
+        stmt = (
+            select(db.MaiChartAch)
+            .options(
+                selectinload(db.MaiChartAch.chart)
+                .selectinload(db.MaiChart.maidata)
+                .selectinload(db.MaiData.charts)
+                .selectinload(db.MaiChart.achs.and_(ach_cond))
+            )
+            .where(
+                ach_cond,
+                db.MaiChartAch.achievement.between(min_achievement, max_achievement),
+            )
+            .order_by(
+                db.MaiChartAch.achievement.desc(),
+                db.MaiChartAch.dxrating_cache.desc(),
+                db.MaiChartAch.shortid.asc(),
+                db.MaiChartAch.difficulty.asc(),
+            )
+        )
+        if not allow_utage:
+            stmt = (
+                stmt.join(db.MaiChartAch.chart)
+                .join(db.MaiChart.maidata)
+                .where(db.MaiData.is_utage == False)
+            )
+        db_ach_list = (await session.execute(stmt)).scalars().all()
+        return [
+            ChartData(
+                maidata=ach.chart.maidata.to_utils(qq=qq),
+                difficulty=ach.difficulty,
+                dxrating=ach.dxrating_cache,
+            )
+            for ach in db_ach_list
+        ]
