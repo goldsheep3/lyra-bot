@@ -10,18 +10,47 @@ if project_root not in sys.path:
 
 
 if __name__ == "__main__":
+    import nonebot
+
+    nonebot.init(_env_file=None)
+
     # 绝对导入
     from plugins.maib.debug import public_data as pd
 
-    from plugins.maib.image_gen.builder import draw_b50_board
-    from plugins.maib.utils.enums import Server, UICode
+    from plugins.maib.image_gen.builder import draw_b50_data
+    from plugins.maib.utils.constants import DEFAULT_PROVIDER
+    from plugins.maib.utils.enums import Server
+    from plugins.maib.utils.map import Versions
+    from plugins.maib.utils.models import ChartData, LMaiB50Data, LMaiDXRatingData, LMaiDXRatingEntry
+
+    def rating_stats(entries: list[ChartData]) -> LMaiDXRatingEntry:
+        ratings = [entry.dxrating for entry in entries]
+        return LMaiDXRatingEntry(
+            total=sum(ratings),
+            max=max(ratings, default=0),
+            min=min(ratings, default=0),
+        )
 
     maiuser = pd.maiuser()
-    result_img = draw_b50_board(
-        b35_entries=pd.entries(35, 10), b15_entries=pd.entries(15, 12),
-        dxrating_data=maiuser.jp_dxra_data, current_version=maiuser.jp_current_version,
-        updated=maiuser.get_formated_time(Server.JP), server=Server.JP, ui_code=UICode.JP,
-        username=maiuser.username, avatar=None, line_width=4,
+    current_version = maiuser.jp_current_version
+    cut_version = Versions.b50_cut_version(current_version)
+    b35 = pd.entries(35, cut_version - 1, current_version=current_version)
+    b15 = pd.entries(15, current_version, current_version=current_version)
+    b35_stats = rating_stats(b35)
+    b15_stats = rating_stats(b15)
+    data = LMaiB50Data(
+        dxrating=LMaiDXRatingData(
+            total=b35_stats["total"] + b15_stats["total"],
+            b35=b35_stats,
+            b15=b15_stats,
+        ),
+        current_version=current_version,
+        server=Server.JP,
+        provider=DEFAULT_PROVIDER[Server.JP],
+        update_at=maiuser.get_update_time(Server.JP),
+        b35=b35,
+        b15=b15,
     )
-    
-    result_img.show()
+
+    with draw_b50_data(data, username=maiuser.username, line_width=4) as result_img:
+        result_img.show()

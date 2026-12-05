@@ -35,7 +35,7 @@ def maidata(version: int = 18):
 
 
 def maiuser():
-    from plugins.maib.utils import MaiUser, DXRatingData
+    from plugins.maib.utils.models import MaiUser, DXRatingData
     from plugins.maib.utils.enums import Server
 
     return MaiUser(
@@ -49,5 +49,16 @@ def maiuser():
     )
 
 
-def entries(number = 35, version = 18):
-    return [(maidata(version), random.randint(2, 6)) for _ in range(number)]
+def entries(number: int = 35, version: int = 18, *, current_version: int):
+    from plugins.maib.utils import get_ap_bonus_value
+    from plugins.maib.utils.enums import Server
+    from plugins.maib.utils.models import ChartData
+
+    ap_bonus = get_ap_bonus_value(current_version)
+    charts: list[ChartData] = []
+    for _ in range(number):
+        song = maidata(version)
+        difficulty = random.randint(2, 6)
+        rating = song.get_chart_dxrating(difficulty, Server.JP, ap_bonus=ap_bonus)
+        charts.append(ChartData(maidata=song, difficulty=difficulty, dxrating=rating))
+    return sorted(charts, key=lambda chart: chart.dxrating, reverse=True)

@@ -9,7 +9,7 @@ from .builder import (
     draw_info_board,
     draw_grid_board,
     draw_b50_board,
-    draw_b50_data_lmai,
+    draw_b50_data,
     draw_b50_data,
 )
 
@@ -26,6 +26,6 @@ __all__ = [
     "draw_info_board",
     "draw_grid_board",
     "draw_b50_board",
-    "draw_b50_data_lmai",
+    "draw_b50_data",
     "draw_b50_data",
 ]

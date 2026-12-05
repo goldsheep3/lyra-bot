@@ -1,6 +1,6 @@
 from typing import TypedDict, NamedTuple, Sequence, Literal, Mapping
 
-from ...utils.models import Server, SLevelSource
+from ...utils.models import Server, SLevelSource, ChartID
 
 from sqlalchemy import Table, select, update, bindparam
 from sqlalchemy.orm import selectinload
@@ -11,10 +11,6 @@ from .. import _models as db
 
 _PAYLOAD_MAIDATA_SKIP = {"charts", "_identity"}
 
-# TODO `ChartID` NamedTuple 考虑全局推广
-class ChartID(NamedTuple):
-    shortid: int
-    difficulty: int
 
 class MaiChartDict(TypedDict):
     chartid: ChartID

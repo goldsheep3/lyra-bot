@@ -6,7 +6,7 @@ from datetime import datetime
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Literal, TypedDict
+from typing import Optional, Literal, TypedDict, NamedTuple, Sequence
 from contextlib import contextmanager, ExitStack
 from collections.abc import Generator
 from PIL import Image
@@ -29,8 +29,6 @@ __all__ = [
     "MaiChart",
     "MaiData",
     "DXRatingData",
-    "AllStr",
-    "MaiB50Data",
     "MaiUser",
 ]
 
@@ -429,44 +427,6 @@ class DXRatingData:
         self.b15 = _StatMetrics(total=b15_total, max=b15_max, min=b15_min)
 
 
-class AllStr(TypedDict):
-    JP: str
-    CN: str
-
-
-def _default_all_provider() -> AllStr:
-    return {"JP": "lyrasync-oto", "CN": "diving-fish"}
-
-
-def _default_all_update_at() -> AllStr:
-    return {"JP": "Not Updated", "CN": "Not Updated"}
-
-
-@dataclass(slots=True)
-class MaiB50Data:
-    dxrating: int
-    current_version: int
-    scope: ServerScope
-    b35: list[tuple[MaiData, int]] = field(default_factory=list)
-    b15: list[tuple[MaiData, int]] = field(default_factory=list)
-    special_tag: Optional[str] = None
-    all_provider: AllStr = field(default_factory=
-                                 _default_all_provider)
-    all_update_at: AllStr = field(default_factory=_default_all_update_at)
-
-    @property
-    def provider(self) -> str:
-        if self.scope is ServerScope.ALL:
-            raise ValueError("ALL scope has no single provider")
-        return self.all_provider[self.scope.value]
-
-    @property
-    def update_at(self) -> str:
-        if self.scope is ServerScope.ALL:
-            raise ValueError("ALL scope has no single update time")
-        return self.all_update_at[self.scope.value]
-
-
 @dataclass
 class MaiUser:
     user_id: int
@@ -536,6 +496,15 @@ class MaiUser:
         return ver
 
 
+class ChartID(NamedTuple):
+    shortid: int
+    difficulty: int
+
+class ChartData(NamedTuple):
+    maidata: MaiData
+    difficulty: int
+    dxrating: int
+
 def _default_providers_factory() -> dict[Server, str]:
     return {server: DEFAULT_PROVIDER[server] for server in Server}
 
@@ -554,16 +523,24 @@ class LMaiB50AllData:
     dxrating: LMaiDXRatingData
     providers: dict[Server, str] = field(default_factory=_default_providers_factory)
     special_tag: B50SpecialTag = B50SpecialTag.STANDARD
-    b35: list[tuple[MaiData, int]] = field(default_factory=list)
-    b15: list[tuple[MaiData, int]] = field(default_factory=list)
+    b35: Sequence[ChartData] = field(default_factory=list)
+    b15: Sequence[ChartData] = field(default_factory=list)
 
 @dataclass
-class LMaiB50Data:
+class _LMaiB50DataBase:
     dxrating: LMaiDXRatingData
     current_version: int
     server: Server
     provider: str
     update_at: datetime
     special_tag: B50SpecialTag = B50SpecialTag.STANDARD
-    b35: list[tuple[MaiData, int]] = field(default_factory=list)
-    b15: list[tuple[MaiData, int]] = field(default_factory=list)
+
+@dataclass
+class LMaiB50LiteData(_LMaiB50DataBase):
+    b35_ids: Sequence[ChartID] = field(default_factory=list)
+    b15_ids: Sequence[ChartID] = field(default_factory=list)
+
+@dataclass
+class LMaiB50Data(_LMaiB50DataBase):
+    b35: Sequence[ChartData] = field(default_factory=list)
+    b15: Sequence[ChartData] = field(default_factory=list)

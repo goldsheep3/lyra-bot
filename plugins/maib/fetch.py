@@ -11,10 +11,11 @@ from nonebot import logger
 from nonebot_plugin_localstore import get_plugin_data_dir, get_plugin_cache_dir
 from nonebot_plugin_datastore.db import post_db_init
 from . import config, utils, services, network
+from .utils.models import ChartID
 from .utils.map import Versions, Genres
 from .utils.map.version import mapping_jp_to_cn
 
-from .services.maintenance.catalog import ChartID, MaiChartDict, MaiDataDict, LevelUpdate, VersionUpdate
+from .services.maintenance.catalog import MaiChartDict, MaiDataDict, LevelUpdate, VersionUpdate
 from .services.maintenance.alias import Alias
 
 class ChartFileChangeBox(TypedDict):

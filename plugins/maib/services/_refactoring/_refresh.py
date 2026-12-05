@@ -6,12 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ... import utils
-from ...utils.constants import DEFAULT_DATETIME
+from ...utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
 from ...utils.enums import Server
 from ...utils.map import Versions
 from ._tool import execute_func
 from .._models import MaiChartAch, MaiUser
-from ..query import _get_b50_standard
+from ..b50 import _get_b50_lite
 
 
 __all__ = [
@@ -39,14 +39,6 @@ def _calc_mca_dxrating(mca: MaiChartAch, current_version: Optional[int] = None) 
     return utils.get_dxrating(mca.achievement, level, ap_bonus, combo=mca.combo)
 
 
-def _dxrating_stats(achs: Sequence[MaiChartAch]) -> tuple[int, int, int]:
-    """返回 total, max, min；调用方保证 achs 已按 DXRating 降序排列。"""
-    total = sum(ach.dxrating_cache for ach in achs)
-    max_dxrating = achs[0].dxrating_cache if achs else 0
-    min_dxrating = achs[-1].dxrating_cache if achs else 0
-    return total, max_dxrating, min_dxrating
-
-
 def _normalize_chart_keys(chart_keys: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     return list(dict.fromkeys((shortid, difficulty) for shortid, difficulty in chart_keys))
 
@@ -54,17 +46,20 @@ def _normalize_chart_keys(chart_keys: Sequence[tuple[int, int]]) -> list[tuple[i
 async def _refresh_single_user_dxrating_cache(
     user_id: int,
     server: Server,
+    provider: Optional[str] = None,
     *,
     session: AsyncSession,
 ) -> None:
     current_version = Versions.latest(server)
     cut_version = Versions.b50_cut_version(current_version)
+    provider = provider or DEFAULT_PROVIDER[server]
 
-    b50_data = await _get_b50_standard(
+    b50_lite_data = await _get_b50_lite(
         qq=user_id,
         server=server,
-        provider=None,
+        provider=provider,
         current_version=current_version,
+        cut_version=cut_version,
         session=session
     )
 
@@ -73,6 +68,7 @@ async def _refresh_single_user_dxrating_cache(
         .where(
             MaiChartAch.qq == user_id,
             MaiChartAch.server == server,
+            MaiChartAch.provider == provider,
         )
     )
     latest_update_time = (
@@ -89,23 +85,23 @@ async def _refresh_single_user_dxrating_cache(
     if server == "CN":
         user.cn_current_version = current_version
         user.cn_update_at = latest_update_time
-        user.cn_dxra_total = b50_data.dxrating["total"]
-        user.cn_dxra_b35_total = b50_data.dxrating["b35"]["total"]
-        user.cn_dxra_b35_max = b50_data.dxrating["b35"]["max"]
-        user.cn_dxra_b35_min = b50_data.dxrating["b35"]["min"]
-        user.cn_dxra_b15_total = b50_data.dxrating["b15"]["total"]
-        user.cn_dxra_b15_max = b50_data.dxrating["b15"]["max"]
-        user.cn_dxra_b15_min = b50_data.dxrating["b15"]["min"]
+        user.cn_dxra_total = b50_lite_data.dxrating["total"]
+        user.cn_dxra_b35_total = b50_lite_data.dxrating["b35"]["total"]
+        user.cn_dxra_b35_max = b50_lite_data.dxrating["b35"]["max"]
+        user.cn_dxra_b35_min = b50_lite_data.dxrating["b35"]["min"]
+        user.cn_dxra_b15_total = b50_lite_data.dxrating["b15"]["total"]
+        user.cn_dxra_b15_max = b50_lite_data.dxrating["b15"]["max"]
+        user.cn_dxra_b15_min = b50_lite_data.dxrating["b15"]["min"]
     else:
         user.jp_current_version = current_version
         user.jp_update_at = latest_update_time
-        user.jp_dxra_total = b50_data.dxrating["total"]
-        user.jp_dxra_b35_total = b50_data.dxrating["b35"]["total"]
-        user.jp_dxra_b35_max = b50_data.dxrating["b35"]["max"]
-        user.jp_dxra_b35_min = b50_data.dxrating["b35"]["min"]
-        user.jp_dxra_b15_total = b50_data.dxrating["b15"]["total"]
-        user.jp_dxra_b15_max = b50_data.dxrating["b15"]["max"]
-        user.jp_dxra_b15_min = b50_data.dxrating["b15"]["min"]
+        user.jp_dxra_total = b50_lite_data.dxrating["total"]
+        user.jp_dxra_b35_total = b50_lite_data.dxrating["b35"]["total"]
+        user.jp_dxra_b35_max = b50_lite_data.dxrating["b35"]["max"]
+        user.jp_dxra_b35_min = b50_lite_data.dxrating["b35"]["min"]
+        user.jp_dxra_b15_total = b50_lite_data.dxrating["b15"]["total"]
+        user.jp_dxra_b15_max = b50_lite_data.dxrating["b15"]["max"]
+        user.jp_dxra_b15_min = b50_lite_data.dxrating["b15"]["min"]
 
 
 async def rfs_dxra_batch(

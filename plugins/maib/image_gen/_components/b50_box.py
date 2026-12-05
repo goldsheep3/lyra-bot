@@ -21,7 +21,8 @@ class B50BoxBadge(MiniBoxBadge):
 
     @classmethod
     def b50_box(cls, maidata: MaiData, difficulty: int, server: Server,
-                current_version: int, index: int, is_b15: bool = False, *,
+                current_version: int, index: int, is_b15: bool = False, 
+                dxrating: Optional[int] = None, *,
                 ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         chart = maidata.charts.get(difficulty)
         if chart is None:
@@ -35,8 +36,9 @@ class B50BoxBadge(MiniBoxBadge):
         scope = SLevelSource.parse(server)
         level = getattr(chart, scope.lv_field, 0)
         ap_bonus = get_ap_bonus_value(current_version)
-        ra = maidata.get_chart_dxrating(difficulty, server, ap_bonus=ap_bonus)
-        text = f"b{past_last}#{index:<2}   {level:>4.1f} -> {ra:>3}"
+        if dxrating is None:
+            dxrating = maidata.get_chart_dxrating(difficulty, server, ap_bonus=ap_bonus)
+        text = f"b{past_last}#{index:<2}   {level:>4.1f} -> {dxrating:>3}"
         
         style = get_difficulty_style(difficulty, is_cn_all=ui_code.is_cn_all)
         # tds = DifficultyBadge.tds(style=style, font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.8)), scale=0.6).new(
