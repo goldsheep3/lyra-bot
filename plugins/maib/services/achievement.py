@@ -2,7 +2,7 @@ from typing import Optional, Sequence
 
 from ..utils.models import MaiChartAch, Server
 from ..utils.report import MaiChartAchDiffReport
-from ._refactoring import _sync
+from ._refactoring._record import upd_ach_batch
 from . import _models as db
 
 from sqlalchemy import select
@@ -58,7 +58,7 @@ async def update_achievements(*, qq: int, ach_list: Sequence[MaiChartAch], serve
         server: 服务器类型。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
-    report = await _sync.upd_ach_batch(qq, ach_list, server)
+    report = await upd_ach_batch(qq, ach_list, server)
     if server == Server.CN and diving_fish_hash is not None:
         async with get_session() as session:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
