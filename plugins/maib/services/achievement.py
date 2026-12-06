@@ -23,17 +23,14 @@ async def _set_last_diving_fish_hash(*, qq: int, hash: str, session: AsyncSessio
     stmt = (
         select(db.MaiUser)
         .where(db.MaiUser.qq == qq)
-        .options(
-            selectinload(db.MaiUser._diving_fish_records_hash_cache)
-        )
     )
     result = await session.execute(stmt)
     user = result.scalar_one_or_none()
     if user is None:
         user = db.MaiUser(qq=qq, _diving_fish_records_hash_cache=hash)
-        session.add(user)
     else:
         user._diving_fish_records_hash_cache = hash
+    session.add(user)
 
 
 async def is_diving_fish_source_current(*, qq: int, hash: str) -> bool:
@@ -62,5 +59,6 @@ async def update_achievements(*, qq: int, ach_list: Sequence[MaiChartAch], serve
     if server == Server.CN and diving_fish_hash is not None:
         async with get_session() as session:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
+            await session.commit()
 
     return report

@@ -175,7 +175,8 @@ async def get_record_achs(
         for row in rows:
             if row.shortid is None:
                 continue
-            key = AchKey(row.shortid, row.difficulty, row.server)
+            server = Server.parse(row.server)
+            key = AchKey(row.shortid, row.difficulty, server)
             if key not in key_set:
                 continue
 
@@ -183,7 +184,7 @@ async def get_record_achs(
                 merged[key] = utils.MaiChartAch(
                     shortid=row.shortid,
                     difficulty=row.difficulty,
-                    server=row.server,
+                    server=server,
                     achievement=row.achievement / 10000,
                     dxscore=row.dxscore,
                     combo=row.combo,
