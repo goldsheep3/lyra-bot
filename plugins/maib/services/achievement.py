@@ -59,6 +59,6 @@ async def update_achievements(*, qq: int, ach_list: Sequence[MaiChartAch], serve
         report = await upd_ach_batch(qq=qq, ach_list=ach_list, server=server, session=session)
         if server == Server.CN and diving_fish_hash is not None:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
-            await session.commit()
+        await session.commit()
 
     return report

@@ -6,6 +6,8 @@ from sqlalchemy import Table, select, update, bindparam
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
+
+from .._refactoring._refresh import rfs_dxra_batch
 from .. import _models as db
 
 
@@ -195,7 +197,6 @@ async def apply_cn_metadata(version_updates: Sequence[VersionUpdate], level_upda
     if (not version_updates) and (not level_updates):
         return
 
-    from .._refactoring._refresh import rfs_dxra_batch
     async with get_session() as session:
         if version_updates:
             await _apply_versions(version_updates, Server.CN, session=session)

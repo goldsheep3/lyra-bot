@@ -24,4 +24,5 @@ async def ingest_records(records: Sequence[LyraRecordV3], *, qq: int) -> MaiChar
             report = MaiChartAchDiffReport(server=Server.JP)
         for title, difficulty in unmatched_items:
             report.no_data_song.append((0, title, difficulty))
+        await session.commit()
         return report
