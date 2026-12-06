@@ -4,19 +4,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Literal, Optional, Union
 
 from nonebot_plugin_datastore import get_plugin_data
 from sqlalchemy import String, Integer, Float, BigInteger, DateTime, ForeignKey, UniqueConstraint, Boolean
 from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, validates
 
 from .. import utils
-from ..utils.constants import DEFAULT_DATETIME, UNKNOWN_PROVIDER
+from ..utils.constants import DEFAULT_DATETIME
 from ..utils.enums import Server
 from ..utils.models import LMaiDXRatingData, LMaiDXRatingEntry
 
 
-D_T = datetime | int | float | None
+D_T = Union[datetime, int, float, None]
 
 
 __all__ = [
@@ -46,15 +46,6 @@ def _as_datetime(value: D_T, *, default: datetime | None = None) -> datetime:
             return DEFAULT_DATETIME
         return datetime.fromtimestamp(value)
     raise TypeError(f"Unsupported datetime value: {value!r}")
-
-
-def _get(source: object | Mapping[str, Any] | None, key: str, default: Any = None) -> Any:
-    """从源对象中获取指定键的值"""
-    if source is None:
-        return default
-    if isinstance(source, Mapping):
-        return source.get(key, default)
-    return getattr(source, key, default)
 
 
 # ------ 数据库模型 ------
