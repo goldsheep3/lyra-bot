@@ -1,15 +1,15 @@
 from typing import Optional, Collection
 
-from ...utils.models import Server, ChartID
-from ...utils.map import Versions
-from ... import utils
+from ..utils.models import Server, ChartID
+from ..utils.map import Versions
+from .. import utils
 
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import _models as db
-from .. import b50
+from . import _models as db
+from . import b50
 
 
 def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:

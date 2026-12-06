@@ -14,7 +14,7 @@ from ...utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ...utils.enums import Server
 from ...utils.models import ChartID
 from .. import _models as db
-from ..maintenance._refresh import _refresh_user_charts_dxrating
+from .._refresh import _refresh_user_charts_dxrating
 
 __all__ = [
     "add_record_batch",

@@ -1,13 +1,14 @@
 from typing import TypedDict, NamedTuple, Sequence, Literal, Mapping
 
 from ...utils.models import Server, SLevelSource, ChartID
+from ...utils.map import Versions
 
-from sqlalchemy import Table, select, update, bindparam
+from sqlalchemy import Table, bindparam, false, select, update
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
 
-from ._refresh import _refresh_metadata
+from .._refresh import _refresh_metadata
 from .. import _models as db
 
 
