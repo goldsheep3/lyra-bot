@@ -1,7 +1,7 @@
 """services/ach.py 成绩更新相关 CRUD 操作"""
 from collections import defaultdict
 from datetime import datetime
-from typing import Optional, Sequence
+from typing import Optional, Sequence, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,8 +10,10 @@ from sqlalchemy.orm import selectinload
 from ... import utils
 from ...utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ...utils.enums import Server
+from ...utils.models import ChartID
 from ._tool import execute_func
 from .._models import MaiChart, MaiChartAch, MaiUser
+from .. import _models as db
 from ._refresh import rfs_mu_dxra_with_mct_batch
 
 
@@ -23,9 +25,37 @@ __all__ = [
     "set_last_sy_hash",
 ]
 
+# TODO 缺 provider
+class AchKey(NamedTuple):
+    shortid: int
+    difficulty: int
+    server: Server
 
-_ChartKey = tuple[int, int]
-_AchKey = tuple[int, int, Server]
+
+async def _new_ach(ach: utils.MaiChartAch, chart_id: int | None, *, session: AsyncSession) -> db.MaiChartAch:
+    if chart_id is None:
+        stmt = select(db.MaiChart.id).where(
+            db.MaiChart.shortid == ach.shortid,
+            db.MaiChart.difficulty == ach.difficulty
+        )
+        result = await session.execute(stmt)
+        chart_id = result.scalar_one_or_none()
+        if chart_id is None:
+            raise ValueError(f"Chart not found for shortid={ach.shortid}, difficulty={ach.difficulty}")
+    
+    return db.MaiChartAch(
+        shortid=ach.shortid,
+        chart_id=chart_id,
+        difficulty=ach.difficulty,
+        qq=ach.user_id,
+        server=ach.server,
+        provider=ach.provider,
+        achievement=round(ach.achievement * 10000),
+        dxscore=ach.dxscore,
+        combo=ach.combo,
+        sync=ach.sync,
+        update_at=ach.update_at,
+    )
 
 
 def _normalize_ach(ach: utils.MaiChartAch, user_id: int) -> utils.MaiChartAch:
@@ -48,12 +78,12 @@ def _normalize_ach(ach: utils.MaiChartAch, user_id: int) -> utils.MaiChartAch:
 def _deduplicate_achs(
     user_id: int,
     ach_list: Sequence[utils.MaiChartAch],
-) -> dict[_AchKey, utils.MaiChartAch]:
-    unique: dict[_AchKey, utils.MaiChartAch] = {}
+) -> dict[AchKey, utils.MaiChartAch]:
+    unique: dict[AchKey, utils.MaiChartAch] = {}
 
     for ach in ach_list:
         normalized = _normalize_ach(ach, user_id)
-        key = (normalized.shortid, normalized.difficulty, normalized.server)
+        key = AchKey(normalized.shortid, normalized.difficulty, normalized.server)
         previous = unique.get(key)
         if previous is None:
             unique[key] = normalized
@@ -90,21 +120,21 @@ def _apply_merged_ach(mca: MaiChartAch, merged: utils.MaiChartAch) -> None:
 async def _load_chart_map(
     shortids: Sequence[int],
     *, session: AsyncSession,
-) -> dict[_ChartKey, MaiChart]:
+) -> dict[ChartID, MaiChart]:
     statement = (
         select(MaiChart)
         .options(selectinload(MaiChart.maidata))
         .where(MaiChart.shortid.in_(shortids))
     )
     charts = (await session.execute(statement)).scalars().all()
-    return {(chart.shortid, chart.difficulty): chart for chart in charts}
+    return {ChartID(chart.shortid, chart.difficulty): chart for chart in charts}
 
 
 async def _load_existing_ach_map(
     user_id: int,
     shortids: Sequence[int],
     *, session: AsyncSession,
-) -> dict[_AchKey, MaiChartAch]:
+) -> dict[AchKey, MaiChartAch]:
     statement = (
         select(MaiChartAch)
         .options(selectinload(MaiChartAch.chart))
@@ -115,7 +145,7 @@ async def _load_existing_ach_map(
     )
     rows = (await session.execute(statement)).scalars().all()
     return {
-        (ach.shortid, ach.difficulty, ach.server): ach
+        AchKey(ach.shortid, ach.difficulty, ach.server): ach
         for ach in rows
     }
 
@@ -137,25 +167,22 @@ async def upd_ach_batch(
         shortids = list(dict.fromkeys(shortid for shortid, _, _ in unique_incoming))
         chart_map = await _load_chart_map(shortids, session=session)
         existing_map = await _load_existing_ach_map(user_id, shortids, session=session)
-        affected_chart_keys: dict[Server, set[_ChartKey]] = defaultdict(set)
+        affected_chart_keys: dict[Server, set[ChartID]] = defaultdict(set)
 
         for (shortid, difficulty, target_server), incoming in unique_incoming.items():
-            chart = chart_map.get((shortid, difficulty))
+            chart = chart_map.get(ChartID(shortid, difficulty))
             if chart is None:
                 report.no_data_song.append((shortid, f"id{shortid}", difficulty))
                 continue
 
-            existing_mca = existing_map.get((shortid, difficulty, target_server))
+            existing_mca = existing_map.get(AchKey(shortid, difficulty, target_server))
             if existing_mca is None:
                 incoming.update_at = datetime.now()
-                provider = incoming.provider or DEFAULT_PROVIDER.get(
-                    target_server, UNKNOWN_PROVIDER
-                )
-                session.add(
-                    MaiChartAch.from_utils(incoming, chart_id=chart.id, provider=provider)
-                )
+                if not incoming.provider :
+                    incoming.provider = DEFAULT_PROVIDER.get(target_server, UNKNOWN_PROVIDER)
+                session.add(await _new_ach(incoming, chart.id, session=session))
                 report.new_song.append(_build_diff(chart, incoming, None))
-                affected_chart_keys[target_server].add((shortid, difficulty))
+                affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
                 continue
 
             old_ach = existing_mca.to_utils()
@@ -166,7 +193,7 @@ async def upd_ach_batch(
             merged = old_ach + incoming
             _apply_merged_ach(existing_mca, merged)
             report.updated_song.append(_build_diff(chart, merged, old_ach))
-            affected_chart_keys[target_server].add((shortid, difficulty))
+            affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
 
         await session.flush()
 

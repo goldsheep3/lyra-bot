@@ -78,17 +78,6 @@ class MaiAlias(Model):
     @validates("create_at")
     def _validate(self, _key: str, value: D_T) -> datetime: return _as_datetime(value)
 
-    @classmethod
-    def from_utils(cls, alias: utils.MaiAlias | Mapping[str, Any] | None = None, **kwargs: Any) -> "MaiAlias":
-        source: object | Mapping[str, Any] = kwargs or alias or {}
-        return cls(
-            shortid=_get(source, "shortid"),
-            name=_get(source, "alias"),
-            create_by=_get(source, "create_by"),
-            create_at=_as_datetime(_get(source, "create_at"), default=datetime.now()),
-            create_qq=_get(source, "create_qq"),
-        )
-
     def to_utils(self) -> utils.MaiAlias:
         return utils.MaiAlias(
             shortid=self.shortid,
@@ -135,30 +124,6 @@ class MaiChartAch(Model):
 
     @validates("update_at")
     def _validate(self, _key: str, value: D_T) -> datetime: return _as_datetime(value)
-
-    @classmethod
-    def from_utils(
-        cls,
-        ach: utils.MaiChartAch | Mapping[str, Any],
-        *,
-        chart_id: int,
-        dxrating: Optional[int] = None,
-        provider: str = UNKNOWN_PROVIDER,
-    ) -> "MaiChartAch":
-        return cls(
-            shortid=_get(ach, "shortid"),
-            chart_id=chart_id,
-            difficulty=_get(ach, "difficulty"),
-            server=_get(ach, "server"),
-            achievement=round(_get(ach, "achievement", 0) * 10000),
-            dxscore=_get(ach, "dxscore", 0),
-            combo=_get(ach, "combo", 0),
-            sync=_get(ach, "sync", 0),
-            update_at=_as_datetime(_get(ach, "update_at"), default=datetime.now()),
-            dxrating_cache=dxrating or 0,
-            provider=provider,
-            qq=_get(ach, "user_id", -1),
-        )
 
     def to_utils(self, dxscore_max: int | None = None) -> utils.MaiChartAch:
         if dxscore_max is None:
@@ -252,27 +217,6 @@ class MaiChart(Model):
     def dxscore_max(self) -> int:
         return utils.get_dxscore_max(self.note_count)
 
-    @classmethod
-    def from_utils(
-        cls,
-        chart: utils.MaiChart | Mapping[str, Any] | None = None,
-        *,
-        shortid: Optional[int] = None,
-        **kwargs: Any,
-    ) -> "MaiChart":
-        source: object | Mapping[str, Any] = kwargs or chart or {}
-        notes = _get(source, "notes", {}) or {}
-        return cls(
-            shortid=shortid if shortid is not None else _get(source, "shortid"),
-            difficulty=_get(source, "difficulty"),
-            lv_jp=_get(source, "lv_jp"),
-            lv_cn=_get(source, "lv_cn"),
-            lv_fit=_get(source, "lv_fit"),
-            designer=_get(source, "des", ""),
-            inote=_get(source, "inote", ""),
-            notes=notes,
-        )
-
     def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiChart:
         maichart = utils.MaiChart(
             shortid=self.shortid,
@@ -341,46 +285,6 @@ class MaiData(Model):
         lazy="selectin",
     )
     aliases: M[list["MaiAlias"]] = relationship(back_populates="maidata", lazy="selectin")
-
-    @classmethod
-    def from_utils(cls, maidata: utils.MaiData | Mapping[str, Any] | None = None, **kwargs: Any) -> "MaiData":
-        source: object | Mapping[str, Any] = kwargs or maidata or {}
-        zip_path = _get(source, "zip_path")
-        img_path = _get(source, "img_path")
-        mdt = cls(
-            shortid=_get(source, "shortid"),
-            title=_get(source, "title"),
-            bpm=_get(source, "bpm"),
-            artist=_get(source, "artist") or "",
-            genre=_get(source, "genre"),
-            cabinet=_get(source, "cabinet"),
-            version_jp=_get(source, "version_jp"),
-            version_cn=_get(source, "version_cn"),
-            jp_is_plate_required=bool(_get(source, "jp_is_plate_required", True)),
-            cn_is_plate_required=bool(_get(source, "cn_is_plate_required", True)),
-            provider=_get(source, "converter") or "unknown",
-            img_path=str(img_path) if img_path else "",
-            zip_path=str(zip_path) if zip_path else None,
-            _tg_adx_id_cache=_get(
-                source,
-                "_tg_adx_id_cache",
-                _get(source, "tg_file_id_cache"),
-            ),
-            _tg_zip_id_cache=_get(source, "_tg_zip_id_cache"),
-            is_utage=_get(source, "is_utage", False),
-            utage_tag=_get(source, "utage_tag", ""),
-            buddy=_get(source, "buddy", False),
-        )
-        charts = _get(source, "charts", {})
-        if isinstance(charts, Mapping):
-            charts = charts.values()
-        for chart in charts or []:
-            mdt.charts.append(MaiChart.from_utils(chart, shortid=mdt.shortid))
-
-        for alias in _get(source, "aliases", []) or []:
-            mdt.aliases.append(MaiAlias.from_utils(alias))
-
-        return mdt
 
     def get_charts(self) -> list["MaiChart"]:
         self.charts.sort(key=lambda c: c.difficulty)
@@ -515,43 +419,6 @@ class MaiUser(Model):
         self.cn_dxra_b15_total = value["b15"]["total"]
         self.cn_dxra_b15_max = value["b15"]["max"]
         self.cn_dxra_b15_min = value["b15"]["min"]
-
-    @classmethod
-    def from_utils(cls, user: utils.MaiUser | Mapping[str, Any] | None = None, **kwargs: Any) -> "MaiUser":
-        source: object | Mapping[str, Any] = kwargs or user or {}
-        
-        def _dxra_from_source(prefix: Server) -> LMaiDXRatingData:
-            key_prefix = prefix.lower()
-            if (data := _get(source, f"{key_prefix}_dxra_data", None)) is not None:
-                return data
-            return LMaiDXRatingData(
-                total=_get(source, f"{key_prefix}_dxra_total", 0),
-                b35={
-                    "total": _get(source, f"{key_prefix}_dxra_b35_total", 0),
-                    "max": _get(source, f"{key_prefix}_dxra_b35_max", 0),
-                    "min": _get(source, f"{key_prefix}_dxra_b35_min", 0),
-                },
-                b15={
-                    "total": _get(source, f"{key_prefix}_dxra_b15_total", 0),
-                    "max": _get(source, f"{key_prefix}_dxra_b15_max", 0),
-                    "min": _get(source, f"{key_prefix}_dxra_b15_min", 0),
-                },
-            )
-        
-        return cls(
-            qq=_get(source, "user_id"),
-            tg=_get(source, "user_telegram_id"),
-            username=_get(source, "username", ""),
-            default_server=_get(source, "default_server", "CN"),
-            plate=_get(source, "plate", None) or (None, None),
-            jp_current_version=_get(source, "jp_current_version", 0),
-            jp_update_at=_as_datetime(_get(source, "jp_update_time"), default=DEFAULT_DATETIME),
-            jp_dxra_data=_dxra_from_source(Server.JP),
-            cn_current_version=_get(source, "cn_current_version", 0),
-            cn_update_at=_as_datetime(_get(source, "cn_update_time"), default=DEFAULT_DATETIME),
-            cn_dxra_data=_dxra_from_source(Server.CN),
-            _diving_fish_records_hash_cache=_get(source, "last_sy_hash"),
-        )
 
     def to_utils(self) -> utils.MaiUser:
         return utils.MaiUser(
