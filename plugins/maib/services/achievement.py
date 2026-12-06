@@ -55,9 +55,9 @@ async def update_achievements(*, qq: int, ach_list: Sequence[MaiChartAch], serve
         server: 服务器类型。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
-    report = await upd_ach_batch(qq, ach_list, server)
-    if server == Server.CN and diving_fish_hash is not None:
-        async with get_session() as session:
+    async with get_session() as session:
+        report = await upd_ach_batch(qq=qq, ach_list=ach_list, server=server, session=session)
+        if server == Server.CN and diving_fish_hash is not None:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
             await session.commit()
 

@@ -8,7 +8,6 @@ from sqlalchemy.orm import selectinload
 from ... import utils
 from ...utils.enums import Server
 from ...utils.map import Versions
-from ._tool import execute_func
 from .._models import MaiChartAch
 from ..b50 import _get_b50_lite, _lock_b50_cache_user, _write_b50_cache
 
@@ -65,51 +64,48 @@ async def rfs_dxra_batch(
     chart_keys: Sequence[tuple[int, int]],
     server: Server,
     *,
-    session: Optional[AsyncSession] = None,
+    session: AsyncSession,
 ) -> None:
     """批量刷新指定谱面的所有成绩及受影响用户缓存。"""
     unique_chart_keys = _normalize_chart_keys(chart_keys)
     if not unique_chart_keys:
         return
 
-    async def _action(session: AsyncSession) -> None:
-        target_server = server
-        current_version = Versions.latest(target_server)
-        shortids = [shortid for shortid, _ in unique_chart_keys]
-        difficulties = [difficulty for _, difficulty in unique_chart_keys]
-        key_set = set(unique_chart_keys)
-        statement = (
-            select(MaiChartAch)
-            .options(selectinload(MaiChartAch.chart))
-            .where(
-                MaiChartAch.shortid.in_(shortids),
-                MaiChartAch.difficulty.in_(difficulties),
-                MaiChartAch.server == target_server,
-            )
+    target_server = server
+    current_version = Versions.latest(target_server)
+    shortids = [shortid for shortid, _ in unique_chart_keys]
+    difficulties = [difficulty for _, difficulty in unique_chart_keys]
+    key_set = set(unique_chart_keys)
+    statement = (
+        select(MaiChartAch)
+        .options(selectinload(MaiChartAch.chart))
+        .where(
+            MaiChartAch.shortid.in_(shortids),
+            MaiChartAch.difficulty.in_(difficulties),
+            MaiChartAch.server == target_server,
         )
-        mca_list = [
-            mca
-            for mca in (await session.execute(statement)).scalars().all()
-            if (mca.shortid, mca.difficulty) in key_set
-        ]
-        affected_user_ids: set[int] = set()
+    )
+    mca_list = [
+        mca
+        for mca in (await session.execute(statement)).scalars().all()
+        if (mca.shortid, mca.difficulty) in key_set
+    ]
+    affected_user_ids: set[int] = set()
 
-        for mca in mca_list:
-            mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
-            if mca.qq is not None:
-                affected_user_ids.add(mca.qq)
+    for mca in mca_list:
+        mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
+        if mca.qq is not None:
+            affected_user_ids.add(mca.qq)
 
-        if mca_list:
-            await session.flush()
+    if mca_list:
+        await session.flush()
 
-        for user_id in sorted(affected_user_ids):
-            await _refresh_single_user_dxrating_cache(
-                qq=user_id,
-                server=target_server,
-                session=session,
-            )
-
-    await execute_func.action(_action, session=session)
+    for user_id in sorted(affected_user_ids):
+        await _refresh_single_user_dxrating_cache(
+            qq=user_id,
+            server=target_server,
+            session=session,
+        )
 
 
 async def rfs_mu_dxra_with_mct_batch(
@@ -117,44 +113,41 @@ async def rfs_mu_dxra_with_mct_batch(
     server: Server,
     user_id: int,
     *,
-    session: Optional[AsyncSession] = None,
+    session: AsyncSession,
 ) -> None:
     """批量刷新指定用户在指定谱面的 DXRating，并重算该用户汇总缓存。"""
     unique_chart_keys = _normalize_chart_keys(chart_keys)
     if not unique_chart_keys:
         return
 
-    async def _action(session: AsyncSession) -> None:
-        current_version = Versions.latest(server)
-        shortids = [shortid for shortid, _ in unique_chart_keys]
-        difficulties = [difficulty for _, difficulty in unique_chart_keys]
-        key_set = set(unique_chart_keys)
-        statement = (
-            select(MaiChartAch)
-            .options(selectinload(MaiChartAch.chart))
-            .where(
-                MaiChartAch.shortid.in_(shortids),
-                MaiChartAch.difficulty.in_(difficulties),
-                MaiChartAch.server == server,
-                MaiChartAch.qq == user_id,
-            )
+    current_version = Versions.latest(server)
+    shortids = [shortid for shortid, _ in unique_chart_keys]
+    difficulties = [difficulty for _, difficulty in unique_chart_keys]
+    key_set = set(unique_chart_keys)
+    statement = (
+        select(MaiChartAch)
+        .options(selectinload(MaiChartAch.chart))
+        .where(
+            MaiChartAch.shortid.in_(shortids),
+            MaiChartAch.difficulty.in_(difficulties),
+            MaiChartAch.server == server,
+            MaiChartAch.qq == user_id,
         )
-        mca_list = [
-            mca
-            for mca in (await session.execute(statement)).scalars().all()
-            if (mca.shortid, mca.difficulty) in key_set
-        ]
+    )
+    mca_list = [
+        mca
+        for mca in (await session.execute(statement)).scalars().all()
+        if (mca.shortid, mca.difficulty) in key_set
+    ]
 
-        for mca in mca_list:
-            mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
+    for mca in mca_list:
+        mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
 
-        if mca_list:
-            await session.flush()
+    if mca_list:
+        await session.flush()
 
-        await _refresh_single_user_dxrating_cache(
-            qq=user_id,
-            server=server,
-            session=session,
-        )
-
-    await execute_func.action(_action, session=session)
+    await _refresh_single_user_dxrating_cache(
+        qq=user_id,
+        server=server,
+        session=session,
+    )

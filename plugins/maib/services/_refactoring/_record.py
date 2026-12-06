@@ -13,7 +13,6 @@ from ... import utils
 from ...utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ...utils.enums import Server
 from ...utils.models import ChartID
-from ._tool import execute_func
 from .. import _models as db
 from ._refresh import rfs_mu_dxra_with_mct_batch
 
@@ -61,10 +60,10 @@ async def _resolve_shortid(title: str, cabinet: str, *, session: AsyncSession) -
 
 
 async def add_record_batch(
-    user_id: int,
-    records: Sequence[utils.sync.LyraRecordV3],
     *,
-    session: Optional[AsyncSession] = None,
+    qq: int,
+    records: Sequence[utils.sync.LyraRecordV3],
+    session: AsyncSession,
 ) -> tuple[set[AchKey], list[tuple[str, int]]]:
     """批量写入成绩记录，返回受影响谱面键与未匹配曲目。"""
     if not records:
@@ -91,7 +90,7 @@ async def add_record_batch(
                 affected_keys.add(AchKey(shortid, record.difficulty, record.server))
 
             resolved_rows.append({
-                "user_id": user_id,
+                "user_id": qq,
                 "record_hash": record.record_hash,
                 "shortid": shortid,
                 "title": record.title,
@@ -132,26 +131,23 @@ async def add_record_batch(
 
         return affected_keys, unmatched_items
 
-    async def _action(session: AsyncSession) -> tuple[set[AchKey], list[tuple[str, int]]]:
-        bind_engine = session.get_bind()
-        dialect_name = bind_engine.dialect.name
+    bind_engine = session.get_bind()
+    dialect_name = bind_engine.dialect.name
 
-        if dialect_name == 'sqlite':
-            from sqlalchemy.dialects.sqlite import insert as native_insert
-            return await _sqlite_postgresql_action(native_insert, session)
-        if dialect_name == 'postgresql':
-            from sqlalchemy.dialects.postgresql import insert as native_insert
-            return await _sqlite_postgresql_action(native_insert, session)
-        raise NotImplementedError(f"当前方案暂不支持数据库: {dialect_name}")
-
-    return await execute_func.action(_action, session=session)
+    if dialect_name == 'sqlite':
+        from sqlalchemy.dialects.sqlite import insert as native_insert
+        return await _sqlite_postgresql_action(native_insert, session)
+    if dialect_name == 'postgresql':
+        from sqlalchemy.dialects.postgresql import insert as native_insert
+        return await _sqlite_postgresql_action(native_insert, session)
+    raise NotImplementedError(f"当前方案暂不支持数据库: {dialect_name}")
 
 
 async def get_record_achs(
-    user_id: int,
-    record_keys: Sequence[AchKey],
     *,
-    session: Optional[AsyncSession] = None,
+    qq: int,
+    record_keys: Sequence[AchKey],
+    session: AsyncSession,
 ) -> list[utils.MaiChartAch]:
     """按谱面键聚合用户历史成绩记录，生成当前有效成绩。"""
     if not record_keys:
@@ -160,76 +156,68 @@ async def get_record_achs(
     key_set = set(record_keys)
     shortids = sorted({shortid for shortid, _, _ in key_set})
 
-    async def _query(session: AsyncSession) -> list[utils.MaiChartAch]:
-        stmt = (
-            select(db.MaiRecord)
-            .where(
-                db.MaiRecord.user_id == user_id,
-                db.MaiRecord.shortid.in_(shortids),
-                db.MaiRecord.shortid.is_not(None),
-            )
+    stmt = (
+        select(db.MaiRecord)
+        .where(
+            db.MaiRecord.user_id == qq,
+            db.MaiRecord.shortid.in_(shortids),
+            db.MaiRecord.shortid.is_not(None),
         )
-        rows = (await session.execute(stmt)).scalars().all()
+    )
+    rows = (await session.execute(stmt)).scalars().all()
 
-        merged: dict[AchKey, utils.MaiChartAch] = {}
-        for row in rows:
-            if row.shortid is None:
-                continue
-            server = Server.parse(row.server)
-            key = AchKey(row.shortid, row.difficulty, server)
-            if key not in key_set:
-                continue
+    merged: dict[AchKey, utils.MaiChartAch] = {}
+    for row in rows:
+        if row.shortid is None:
+            continue
+        server = Server.parse(row.server)
+        key = AchKey(row.shortid, row.difficulty, server)
+        if key not in key_set:
+            continue
 
-            if key not in merged:
-                merged[key] = utils.MaiChartAch(
-                    shortid=row.shortid,
-                    difficulty=row.difficulty,
-                    server=server,
-                    achievement=row.achievement / 10000,
-                    dxscore=row.dxscore,
-                    combo=row.combo,
-                    sync=row.sync,
-                    update_at=row.play_at,
-                    user_id=user_id,
-                )
-                continue
+        if key not in merged:
+            merged[key] = utils.MaiChartAch(
+                shortid=row.shortid,
+                difficulty=row.difficulty,
+                server=server,
+                achievement=row.achievement / 10000,
+                dxscore=row.dxscore,
+                combo=row.combo,
+                sync=row.sync,
+                update_at=row.play_at,
+                user_id=qq,
+            )
+            continue
 
-            merged[key] = _merge_ach(merged[key], row)
+        merged[key] = _merge_ach(merged[key], row)
 
-        return list(merged.values())
-
-    return await execute_func.select(_query, session=session)
-
+    return list(merged.values())
 
 async def backfill_record_shortids(
     *,
-    session: Optional[AsyncSession] = None,
+    session: AsyncSession,
 ) -> dict[int, set[AchKey]]:
     """为曲库已收录的历史记录补填 shortid，并按用户返回受影响谱面。"""
+    unresolved = (
+        await session.execute(
+            select(db.MaiRecord).where(db.MaiRecord.shortid.is_(None))
+        )
+    ).scalars().all()
+    if not unresolved:
+        return {}
 
-    async def _action(session: AsyncSession) -> dict[int, set[AchKey]]:
-        unresolved = (
-            await session.execute(
-                select(db.MaiRecord).where(db.MaiRecord.shortid.is_(None))
-            )
-        ).scalars().all()
-        if not unresolved:
-            return {}
-
-        songs = (await session.execute(select(db.MaiData))).scalars().all()
-        song_map = {(song.title, song.cabinet): song.shortid for song in songs}
-        affected: dict[int, set[AchKey]] = {}
-        for record in unresolved:
-            shortid = song_map.get((record.title, record.cabinet))
-            if shortid is None:
-                continue
-            record.shortid = shortid
-            affected.setdefault(record.user_id, set()).add(
-                AchKey(shortid, record.difficulty, record.server)
-            )
-        return affected
-
-    return await execute_func.action(_action, session=session)
+    songs = (await session.execute(select(db.MaiData))).scalars().all()
+    song_map = {(song.title, song.cabinet): song.shortid for song in songs}
+    affected: dict[int, set[AchKey]] = {}
+    for record in unresolved:
+        shortid = song_map.get((record.title, record.cabinet))
+        if shortid is None:
+            continue
+        record.shortid = shortid
+        affected.setdefault(record.user_id, set()).add(
+            AchKey(shortid, record.difficulty, record.server)
+        )
+    return affected
 
 # ======
 
@@ -352,60 +340,58 @@ async def _load_existing_ach_map(
 
 
 async def upd_ach_batch(
-    user_id: int,
+    *,
+    qq: int,
     ach_list: Sequence[utils.MaiChartAch],
     server: Server,
-    *, session: Optional[AsyncSession] = None,
+    session: AsyncSession,
 ) -> utils.MaiChartAchDiffReport:
     """批量上传成绩并返回结构化变更报告。"""
-    unique_incoming = _deduplicate_achs(user_id, ach_list)
+    unique_incoming = _deduplicate_achs(qq, ach_list)
 
-    async def _action(session: AsyncSession) -> utils.MaiChartAchDiffReport:
-        report = utils.MaiChartAchDiffReport(server=server)
-        if not unique_incoming:
-            return report
-
-        shortids = list(dict.fromkeys(shortid for shortid, _, _ in unique_incoming))
-        chart_map = await _load_chart_map(shortids, session=session)
-        existing_map = await _load_existing_ach_map(user_id, shortids, session=session)
-        affected_chart_keys: dict[Server, set[ChartID]] = defaultdict(set)
-
-        for (shortid, difficulty, target_server), incoming in unique_incoming.items():
-            chart = chart_map.get(ChartID(shortid, difficulty))
-            if chart is None:
-                report.no_data_song.append((shortid, f"id{shortid}", difficulty))
-                continue
-
-            existing_mca = existing_map.get(AchKey(shortid, difficulty, target_server))
-            if existing_mca is None:
-                incoming.update_at = datetime.now()
-                if not incoming.provider :
-                    incoming.provider = DEFAULT_PROVIDER.get(target_server, UNKNOWN_PROVIDER)
-                session.add(await _new_ach(incoming, chart.id, session=session))
-                report.new_song.append(_build_diff(chart, incoming, None))
-                affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
-                continue
-
-            old_ach = existing_mca.to_utils()
-            if not (incoming > old_ach):
-                report.no_update_song_count += 1
-                continue
-
-            merged = old_ach + incoming
-            _apply_merged_ach(existing_mca, merged)
-            report.updated_song.append(_build_diff(chart, merged, old_ach))
-            affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
-
-        await session.flush()
-
-        for target_server, chart_keys in affected_chart_keys.items():
-            await rfs_mu_dxra_with_mct_batch(
-                chart_keys=list(chart_keys),
-                server=target_server,
-                user_id=user_id,
-                session=session,
-            )
-
+    report = utils.MaiChartAchDiffReport(server=server)
+    if not unique_incoming:
         return report
 
-    return await execute_func.action(_action, session=session)
+    shortids = list(dict.fromkeys(shortid for shortid, _, _ in unique_incoming))
+    chart_map = await _load_chart_map(shortids, session=session)
+    existing_map = await _load_existing_ach_map(qq, shortids, session=session)
+    affected_chart_keys: dict[Server, set[ChartID]] = defaultdict(set)
+
+    for (shortid, difficulty, target_server), incoming in unique_incoming.items():
+        chart = chart_map.get(ChartID(shortid, difficulty))
+        if chart is None:
+            report.no_data_song.append((shortid, f"id{shortid}", difficulty))
+            continue
+
+        existing_mca = existing_map.get(AchKey(shortid, difficulty, target_server))
+        if existing_mca is None:
+            incoming.update_at = datetime.now()
+            if not incoming.provider :
+                incoming.provider = DEFAULT_PROVIDER.get(target_server, UNKNOWN_PROVIDER)
+            session.add(await _new_ach(incoming, chart.id, session=session))
+            report.new_song.append(_build_diff(chart, incoming, None))
+            affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
+            continue
+
+        old_ach = existing_mca.to_utils()
+        if not (incoming > old_ach):
+            report.no_update_song_count += 1
+            continue
+
+        merged = old_ach + incoming
+        _apply_merged_ach(existing_mca, merged)
+        report.updated_song.append(_build_diff(chart, merged, old_ach))
+        affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
+
+    await session.flush()
+
+    for target_server, chart_keys in affected_chart_keys.items():
+        await rfs_mu_dxra_with_mct_batch(
+            chart_keys=list(chart_keys),
+            server=target_server,
+            user_id=qq,
+            session=session,
+        )
+
+    return report
