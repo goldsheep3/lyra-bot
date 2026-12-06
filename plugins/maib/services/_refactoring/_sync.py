@@ -20,9 +20,6 @@ from ._refresh import rfs_mu_dxra_with_mct_batch
 __all__ = [
     # 成绩更新
     "upd_ach_batch",
-    # sy hash
-    "get_last_sy_hash",
-    "set_last_sy_hash",
 ]
 
 # TODO 缺 provider
@@ -208,31 +205,3 @@ async def upd_ach_batch(
         return report
 
     return await execute_func.action(_action, session=session)
-
-# --- sy hash ---
-
-async def get_last_sy_hash(user_id: int,
-                           *, session: Optional[AsyncSession] = None) -> Optional[str]:
-    """获取用户上次水鱼 records 的哈希值。"""
-    async def _select(session: AsyncSession):
-        stmt = select(MaiUser._diving_fish_records_hash_cache).where(MaiUser.qq == user_id)
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none()
-    
-    return await execute_func.select(_select, session=session)
-
-
-async def set_last_sy_hash(user_id: int, sy_hash: str,
-                           *, session: Optional[AsyncSession] = None):
-    """写入用户最新的水鱼 records 哈希值。"""
-    async def _action(session: AsyncSession):
-        stmt = select(MaiUser).where(MaiUser.qq == user_id)
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
-        if not user:
-            user = MaiUser(qq=user_id)
-            session.add(user)
-            await session.flush()
-        user._diving_fish_records_hash_cache = sy_hash
-    
-    await execute_func.action(_action, session=session)    
