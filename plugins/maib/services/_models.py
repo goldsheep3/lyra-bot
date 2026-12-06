@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, vali
 from .. import utils
 from ..utils.constants import DEFAULT_DATETIME, UNKNOWN_PROVIDER
 from ..utils.enums import Server
+from ..utils.models import LMaiDXRatingData, LMaiDXRatingEntry
 
 
 D_T = datetime | int | float | None
@@ -479,66 +480,62 @@ class MaiUser(Model):
 
     # JP 服务器的 DXRating 统计，使用统计对象进行往返
     @property
-    def jp_dxra_data(self) -> utils.DXRatingData:
-        return utils.DXRatingData(
+    def jp_dxra_data(self) -> LMaiDXRatingData:
+        return LMaiDXRatingData(
             total=self.jp_dxra_total,
-            b35_total=self.jp_dxra_b35_total,
-            b35_max=self.jp_dxra_b35_max,
-            b35_min=self.jp_dxra_b35_min,
-            b15_total=self.jp_dxra_b15_total,
-            b15_max=self.jp_dxra_b15_max,
-            b15_min=self.jp_dxra_b15_min,
+            b35=LMaiDXRatingEntry(total=self.jp_dxra_b35_total, max=self.jp_dxra_b35_max, min=self.jp_dxra_b35_min),
+            b15=LMaiDXRatingEntry(total=self.jp_dxra_b15_total, max=self.jp_dxra_b15_max, min=self.jp_dxra_b15_min),
         )
 
     @jp_dxra_data.setter
-    def jp_dxra_data(self, value: utils.DXRatingData) -> None:
-        self.jp_dxra_total = value.total
-        self.jp_dxra_b35_total = value.b35.total
-        self.jp_dxra_b35_max = value.b35.max
-        self.jp_dxra_b35_min = value.b35.min
-        self.jp_dxra_b15_total = value.b15.total
-        self.jp_dxra_b15_max = value.b15.max
-        self.jp_dxra_b15_min = value.b15.min
+    def jp_dxra_data(self, value: LMaiDXRatingData) -> None:
+        self.jp_dxra_total = value["total"]
+        self.jp_dxra_b35_total = value["b35"]["total"]
+        self.jp_dxra_b35_max = value["b35"]["max"]
+        self.jp_dxra_b35_min = value["b35"]["min"]
+        self.jp_dxra_b15_total = value["b15"]["total"]
+        self.jp_dxra_b15_max = value["b15"]["max"]
+        self.jp_dxra_b15_min = value["b15"]["min"]
 
     # CN 服务器的 DXRating 统计，使用统计对象进行往返
     @property
-    def cn_dxra_data(self) -> utils.DXRatingData:
-        return utils.DXRatingData(
+    def cn_dxra_data(self) -> LMaiDXRatingData:
+        return LMaiDXRatingData(
             total=self.cn_dxra_total,
-            b35_total=self.cn_dxra_b35_total,
-            b35_max=self.cn_dxra_b35_max,
-            b35_min=self.cn_dxra_b35_min,
-            b15_total=self.cn_dxra_b15_total,
-            b15_max=self.cn_dxra_b15_max,
-            b15_min=self.cn_dxra_b15_min,
+            b35=LMaiDXRatingEntry(total=self.cn_dxra_b35_total, max=self.cn_dxra_b35_max, min=self.cn_dxra_b35_min),
+            b15=LMaiDXRatingEntry(total=self.cn_dxra_b15_total, max=self.cn_dxra_b15_max, min=self.cn_dxra_b15_min),
         )
 
     @cn_dxra_data.setter
-    def cn_dxra_data(self, value: utils.DXRatingData) -> None:
-        self.cn_dxra_total = value.total
-        self.cn_dxra_b35_total = value.b35.total
-        self.cn_dxra_b35_max = value.b35.max
-        self.cn_dxra_b35_min = value.b35.min
-        self.cn_dxra_b15_total = value.b15.total
-        self.cn_dxra_b15_max = value.b15.max
-        self.cn_dxra_b15_min = value.b15.min
+    def cn_dxra_data(self, value: LMaiDXRatingData) -> None:
+        self.cn_dxra_total = value["total"]
+        self.cn_dxra_b35_total = value["b35"]["total"]
+        self.cn_dxra_b35_max = value["b35"]["max"]
+        self.cn_dxra_b35_min = value["b35"]["min"]
+        self.cn_dxra_b15_total = value["b15"]["total"]
+        self.cn_dxra_b15_max = value["b15"]["max"]
+        self.cn_dxra_b15_min = value["b15"]["min"]
 
     @classmethod
     def from_utils(cls, user: utils.MaiUser | Mapping[str, Any] | None = None, **kwargs: Any) -> "MaiUser":
         source: object | Mapping[str, Any] = kwargs or user or {}
         
-        def _dxra_from_source(prefix: Server) -> utils.DXRatingData:
+        def _dxra_from_source(prefix: Server) -> LMaiDXRatingData:
             key_prefix = prefix.lower()
             if (data := _get(source, f"{key_prefix}_dxra_data", None)) is not None:
                 return data
-            return utils.DXRatingData(
+            return LMaiDXRatingData(
                 total=_get(source, f"{key_prefix}_dxra_total", 0),
-                b35_total=_get(source, f"{key_prefix}_dxra_b35_total", 0),
-                b35_max=_get(source, f"{key_prefix}_dxra_b35_max", 0),
-                b35_min=_get(source, f"{key_prefix}_dxra_b35_min", 0),
-                b15_total=_get(source, f"{key_prefix}_dxra_b15_total", 0),
-                b15_max=_get(source, f"{key_prefix}_dxra_b15_max", 0),
-                b15_min=_get(source, f"{key_prefix}_dxra_b15_min", 0),
+                b35={
+                    "total": _get(source, f"{key_prefix}_dxra_b35_total", 0),
+                    "max": _get(source, f"{key_prefix}_dxra_b35_max", 0),
+                    "min": _get(source, f"{key_prefix}_dxra_b35_min", 0),
+                },
+                b15={
+                    "total": _get(source, f"{key_prefix}_dxra_b15_total", 0),
+                    "max": _get(source, f"{key_prefix}_dxra_b15_max", 0),
+                    "min": _get(source, f"{key_prefix}_dxra_b15_min", 0),
+                },
             )
         
         return cls(

@@ -174,7 +174,7 @@ class MaiChartInfoBoard:
 
         if maiuser:
             dxrating_data = maiuser.get_dxrating_data(server)
-            floor_rating = dxrating_data.b15.min if is_b15 else dxrating_data.b35.min
+            floor_rating = dxrating_data["b15" if is_b15 else "b35"]["min"]
         else:
             floor_rating = None
         def generate():
@@ -213,7 +213,8 @@ class MaiChartInfoBoard:
             drawer.text(x_margin*2+font_h, font_h*1.2, text=FullWidthConverter.convert(maiuser.get_username()),
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=text_font()))
             user_name_width = ms.rev(round(text_font().getlength(FullWidthConverter.convert(maiuser.get_username()))))
-            drawer.text(x_margin*2 + font_h + user_name_width + 2, font_h*2.2, text=f"({maiuser.get_dxrating_data(server).total})",
+            total_rating = maiuser.get_dxrating_data(server)["total"]
+            drawer.text(x_margin*2 + font_h + user_name_width + 2, font_h*2.2, text=f"({total_rating})",
                         tds=TextDrawStyle(fill=WHITE, anchor='ls', font=number_font(0.9)))
             
             drawer.text(x_margin*2 + font_h, font_h*2.4, text=f"Update: {maiuser.get_formated_time(server)}",

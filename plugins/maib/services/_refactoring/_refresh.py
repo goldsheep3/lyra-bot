@@ -1,17 +1,16 @@
 """services/refresh.py DXRating 缓存刷新相关 CRUD 操作"""
 from typing import Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ... import utils
-from ...utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
 from ...utils.enums import Server
 from ...utils.map import Versions
 from ._tool import execute_func
-from .._models import MaiChartAch, MaiUser
-from ..b50 import _get_b50_lite
+from .._models import MaiChartAch
+from ..b50 import _get_b50_lite, _lock_b50_cache_user, _write_b50_cache
 
 
 __all__ = [
@@ -44,64 +43,22 @@ def _normalize_chart_keys(chart_keys: Sequence[tuple[int, int]]) -> list[tuple[i
 
 
 async def _refresh_single_user_dxrating_cache(
-    user_id: int,
-    server: Server,
-    provider: Optional[str] = None,
     *,
+    qq: int,
+    server: Server,
     session: AsyncSession,
 ) -> None:
-    current_version = Versions.latest(server)
-    cut_version = Versions.b50_cut_version(current_version)
-    provider = provider or DEFAULT_PROVIDER[server]
-
-    b50_lite_data = await _get_b50_lite(
-        qq=user_id,
+    user = await _lock_b50_cache_user(qq=qq, server=server, session=session, create_if_empty=True)
+    assert user is not None
+    data = await _get_b50_lite(
+        qq=qq,
         server=server,
-        provider=provider,
-        current_version=current_version,
-        cut_version=cut_version,
-        session=session
+        provider=None,
+        current_version=None,
+        cut_version=None,
+        session=session,
     )
-
-    latest_update_stmt = (
-        select(func.max(MaiChartAch.update_at))
-        .where(
-            MaiChartAch.qq == user_id,
-            MaiChartAch.server == server,
-            MaiChartAch.provider == provider,
-        )
-    )
-    latest_update_time = (
-        (await session.execute(latest_update_stmt)).scalar_one_or_none()
-        or DEFAULT_DATETIME
-    )
-
-    user_stmt = select(MaiUser).where(MaiUser.qq == user_id)
-    user = (await session.execute(user_stmt)).scalar_one_or_none()
-    if user is None:
-        user = MaiUser(qq=user_id)
-        session.add(user)
-
-    if server == "CN":
-        user.cn_current_version = current_version
-        user.cn_update_at = latest_update_time
-        user.cn_dxra_total = b50_lite_data.dxrating["total"]
-        user.cn_dxra_b35_total = b50_lite_data.dxrating["b35"]["total"]
-        user.cn_dxra_b35_max = b50_lite_data.dxrating["b35"]["max"]
-        user.cn_dxra_b35_min = b50_lite_data.dxrating["b35"]["min"]
-        user.cn_dxra_b15_total = b50_lite_data.dxrating["b15"]["total"]
-        user.cn_dxra_b15_max = b50_lite_data.dxrating["b15"]["max"]
-        user.cn_dxra_b15_min = b50_lite_data.dxrating["b15"]["min"]
-    else:
-        user.jp_current_version = current_version
-        user.jp_update_at = latest_update_time
-        user.jp_dxra_total = b50_lite_data.dxrating["total"]
-        user.jp_dxra_b35_total = b50_lite_data.dxrating["b35"]["total"]
-        user.jp_dxra_b35_max = b50_lite_data.dxrating["b35"]["max"]
-        user.jp_dxra_b35_min = b50_lite_data.dxrating["b35"]["min"]
-        user.jp_dxra_b15_total = b50_lite_data.dxrating["b15"]["total"]
-        user.jp_dxra_b15_max = b50_lite_data.dxrating["b15"]["max"]
-        user.jp_dxra_b15_min = b50_lite_data.dxrating["b15"]["min"]
+    _write_b50_cache(user, data)
 
 
 async def rfs_dxra_batch(
@@ -145,9 +102,9 @@ async def rfs_dxra_batch(
         if mca_list:
             await session.flush()
 
-        for user_id in affected_user_ids:
+        for user_id in sorted(affected_user_ids):
             await _refresh_single_user_dxrating_cache(
-                user_id=user_id,
+                qq=user_id,
                 server=target_server,
                 session=session,
             )
@@ -195,7 +152,7 @@ async def rfs_mu_dxra_with_mct_batch(
             await session.flush()
 
         await _refresh_single_user_dxrating_cache(
-            user_id=user_id,
+            qq=user_id,
             server=server,
             session=session,
         )

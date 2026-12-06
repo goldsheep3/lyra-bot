@@ -28,7 +28,7 @@ __all__ = [
     "MaiChartAch",
     "MaiChart",
     "MaiData",
-    "DXRatingData",
+    "LMaiDXRatingData",
     "MaiUser",
 ]
 
@@ -407,24 +407,20 @@ class MaiData:
                 existing.add(a.alias)
 
 
-@dataclass
-class _StatMetrics:
-    total: int = 0
-    max: int = 0
-    min: int = 0
+class LMaiDXRatingEntry(TypedDict):
+    total: int
+    max: int
+    min: int
 
 
-class DXRatingData:
-    total: int = 0
-    b35: _StatMetrics = field(default_factory=_StatMetrics)
-    b15: _StatMetrics = field(default_factory=_StatMetrics)
+class LMaiDXRatingData(TypedDict):
+    total: int
+    b35: LMaiDXRatingEntry
+    b15: LMaiDXRatingEntry
 
-    def __init__(self, total: int = 0,
-                 b35_total: int = 0, b35_max: int = 0, b35_min: int = 0,
-                 b15_total: int = 0, b15_max: int = 0, b15_min: int = 0):
-        self.total = total
-        self.b35 = _StatMetrics(total=b35_total, max=b35_max, min=b35_min)
-        self.b15 = _StatMetrics(total=b15_total, max=b15_max, min=b15_min)
+
+def _empty_dxrating_data() -> LMaiDXRatingData:
+    return {"total": 0, "b35": {"total": 0, "max": 0, "min": 0}, "b15": {"total": 0, "max": 0, "min": 0}}
 
 
 @dataclass
@@ -437,10 +433,10 @@ class MaiUser:
 
     jp_current_version: int = 0
     jp_update_time: datetime = DEFAULT_DATETIME
-    jp_dxra_data: DXRatingData = field(default_factory=DXRatingData)
+    jp_dxra_data: LMaiDXRatingData = field(default_factory=_empty_dxrating_data)
     cn_current_version: int = 0
     cn_update_time: datetime = DEFAULT_DATETIME
-    cn_dxra_data: DXRatingData = field(default_factory=DXRatingData)
+    cn_dxra_data: LMaiDXRatingData = field(default_factory=_empty_dxrating_data)
 
     @property
     def has_plate(self) -> bool:
@@ -451,7 +447,7 @@ class MaiUser:
         """获取用户名，若未设置则返回 'maimai'"""
         return self.username or "maimai"
 
-    def get_dxrating_data(self, server: Optional[Server] = None) -> DXRatingData:
+    def get_dxrating_data(self, server: Optional[Server] = None) -> LMaiDXRatingData:
         """获取指定服务器的 DXRating 数据"""
         if server is None:
             server = self.default_server
@@ -507,16 +503,6 @@ class ChartData(NamedTuple):
 
 def _default_providers_factory() -> dict[Server, str]:
     return {server: DEFAULT_PROVIDER[server] for server in Server}
-
-class LMaiDXRatingEntry(TypedDict):
-    total: int
-    max: int
-    min: int
-
-class LMaiDXRatingData(TypedDict):
-    total: int
-    b35: LMaiDXRatingEntry
-    b15: LMaiDXRatingEntry
 
 @dataclass
 class LMaiB50AllData:

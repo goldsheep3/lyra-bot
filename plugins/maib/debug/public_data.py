@@ -35,17 +35,24 @@ def maidata(version: int = 18):
 
 
 def maiuser():
-    from plugins.maib.utils.models import MaiUser, DXRatingData
+    from plugins.maib.utils.models import MaiUser, LMaiDXRatingData
     from plugins.maib.utils.enums import Server
+
+    def rating_data() -> LMaiDXRatingData:
+        return {
+            "total": 15480,
+            "b35": {"total": 10844, "max": 319, "min": 306},
+            "b15": {"total": 4636, "max": 317, "min": 306},
+        }
 
     return MaiUser(
         user_id=2940119626,
         username="GDSheep3",
         default_server=Server.JP,
         jp_current_version=26,
-        jp_dxra_data=DXRatingData(15480, 10844, 319, 306, 4636, 317, 306),
+        jp_dxra_data=rating_data(),
         cn_current_version=2026,
-        cn_dxra_data=DXRatingData(15480, 10844, 319, 306, 4636, 317, 306),
+        cn_dxra_data=rating_data(),
     )
 
 
