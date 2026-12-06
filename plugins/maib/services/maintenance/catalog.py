@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
 
-from .._refactoring._refresh import rfs_dxra_batch
+from ._refresh import _refresh_metadata
 from .. import _models as db
 
 
@@ -202,12 +202,14 @@ async def apply_cn_metadata(version_updates: Sequence[VersionUpdate], level_upda
             await _apply_versions(version_updates, Server.CN, session=session)
         if level_updates:
             await _apply_levels(level_updates, SLevelSource.CN, session=session)
-            # version 变更也可能影响，但这个函数只能 chart_id 筛选，TODO
-            await rfs_dxra_batch(
-                server=Server.CN,
-                chart_keys=[u["chartid"] for u in level_updates],
-                session=session,
-            )
+        await session.flush()
+        
+        await _refresh_metadata(
+            server=Server.CN,
+            shortids={u["shortid"] for u in version_updates},
+            chartids={u["chartid"] for u in level_updates},
+            session=session,
+        )
         await session.commit()
 
 async def apply_fit_levels(updates: list[LevelUpdate]) -> None:

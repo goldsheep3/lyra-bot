@@ -14,7 +14,7 @@ from ...utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ...utils.enums import Server
 from ...utils.models import ChartID
 from .. import _models as db
-from ._refresh import rfs_mu_dxra_with_mct_batch  # _refactoring
+from ..maintenance._refresh import _refresh_user_charts_dxrating
 
 __all__ = [
     "add_record_batch",
@@ -356,7 +356,7 @@ async def upd_ach_batch(
     shortids = list(dict.fromkeys(shortid for shortid, _, _ in unique_incoming))
     chart_map = await _load_chart_map(shortids, session=session)
     existing_map = await _load_existing_ach_map(qq, shortids, session=session)
-    affected_chart_keys: dict[Server, set[ChartID]] = defaultdict(set)
+    affected_chartids: dict[Server, set[ChartID]] = defaultdict(set)
 
     for (shortid, difficulty, target_server), incoming in unique_incoming.items():
         chart = chart_map.get(ChartID(shortid, difficulty))
@@ -371,7 +371,7 @@ async def upd_ach_batch(
                 incoming.provider = DEFAULT_PROVIDER.get(target_server, UNKNOWN_PROVIDER)
             session.add(await _new_ach(incoming, chart.id, session=session))
             report.new_song.append(_build_diff(chart, incoming, None))
-            affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
+            affected_chartids[target_server].add(ChartID(shortid, difficulty))
             continue
 
         old_ach = existing_mca.to_utils()
@@ -382,16 +382,14 @@ async def upd_ach_batch(
         merged = old_ach + incoming
         _apply_merged_ach(existing_mca, merged)
         report.updated_song.append(_build_diff(chart, merged, old_ach))
-        affected_chart_keys[target_server].add(ChartID(shortid, difficulty))
-
+        affected_chartids[target_server].add(ChartID(shortid, difficulty))
     await session.flush()
 
-    for target_server, chart_keys in affected_chart_keys.items():
-        await rfs_mu_dxra_with_mct_batch(
-            chart_keys=list(chart_keys),
+    for target_server, chartids in affected_chartids.items():
+        await _refresh_user_charts_dxrating(
+            qq=qq,
             server=target_server,
-            user_id=qq,
-            session=session,
+            chartids=chartids,
+            session=session
         )
-
     return report
