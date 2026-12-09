@@ -334,7 +334,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         parsed_result = build_lyra_records_v3(file_data, user_id=user_id)
 
         try:
-            report = await services.record.ingest_records(parsed_result.records, qq=user_id)
+            report = await services.achievement.ingest_records(parsed_result.records, qq=user_id)
         except Exception as e:
             logger.error(f"成绩记录入库失败: {e}")
             await matcher.finish("同步到数据库时出错了……请联系监护人确认情况哦qwq")
