@@ -123,13 +123,14 @@ class MaiChartAch(Model):
             shortid=self.shortid,
             difficulty=self.difficulty,
             server=self.server,
+            provider=self.provider,
+            user_id=self.qq if self.qq is not None else -1,
             achievement=self.achievement/10000,
             dxscore=self.dxscore,
             dxscore_max=dxscore_max,
             combo=self.combo,
             sync=self.sync,
             update_at=self.update_at,
-            user_id=self.qq if self.qq is not None else -1,
         )
 
     def update(self, ach: utils.MaiChartAch) -> None:

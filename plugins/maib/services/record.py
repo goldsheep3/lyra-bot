@@ -7,6 +7,7 @@ from ._refactoring._record import add_record_batch, get_record_achs, upd_ach_bat
 from nonebot_plugin_datastore import create_session as get_session
 
 
+# [Deprecated]
 async def ingest_records(records: Sequence[LyraRecordV3], *, qq: int) -> MaiChartAchDiffReport:
     """批量上传 LyraRecordV3 成绩记录并返回报告。
 

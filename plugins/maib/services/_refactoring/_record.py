@@ -35,12 +35,13 @@ def _merge_ach(target: utils.MaiChartAch, source: db.MaiRecord) -> utils.MaiChar
         shortid=source.shortid if source.shortid is not None else -1,
         difficulty=source.difficulty,
         server=source.server,
+        provider=UNKNOWN_PROVIDER,
+        user_id=source.user_id,
         achievement=source.achievement / 10000,
         dxscore=source.dxscore,
         combo=source.combo,
         sync=source.sync,
         update_at=source.play_at,
-        user_id=source.user_id,
     )
     if candidate > target:
         return target + candidate
@@ -180,12 +181,13 @@ async def get_record_achs(
                 shortid=row.shortid,
                 difficulty=row.difficulty,
                 server=server,
+                provider=UNKNOWN_PROVIDER,
+                user_id=qq,
                 achievement=row.achievement / 10000,
                 dxscore=row.dxscore,
                 combo=row.combo,
                 sync=row.sync,
                 update_at=row.play_at,
-                user_id=qq,
             )
             continue
 

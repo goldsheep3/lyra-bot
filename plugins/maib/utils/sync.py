@@ -300,11 +300,12 @@ async def build_legacy_lyra_ach_list(
                     shortid=shortid,
                     difficulty=parsed.difficulty,
                     server=parsed.server,
+                    provider='lyrasync-oto',
+                    user_id=user_id,
                     achievement=parsed.achievement,
                     dxscore=parsed.dxscore,
                     combo=parsed.combo,
                     sync=parsed.sync,
-                    user_id=user_id,
                 )
             )
 
@@ -328,6 +329,8 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         shortid=shortid,
         difficulty=level_idx + 2,
         server=server,
+        provider='diving-fish',
+        user_id=record.get("user_id", -1),
         achievement=record.get("achievements", 0.0),
         dxscore=record.get("dxScore", 0),
         combo=Combos.find_id(record.get("fc", "").lower()) or 0,

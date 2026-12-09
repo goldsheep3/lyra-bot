@@ -48,15 +48,14 @@ class MaiChartAch:
     shortid: int
     difficulty: int
     server: Server
+    provider: str
+    user_id: int
     achievement: float  # TODO
     dxscore: int = 0
     dxscore_max: int = 0
     combo: int = 0
     sync: int = 0
     update_at: datetime = DEFAULT_DATETIME
-    user_id: int = -1
-    # 成绩数据来源；为空时由 services 层按服务器兜底
-    provider: str = ""
 
     @property
     def dxscore_star_count(self) -> int:
@@ -174,6 +173,8 @@ class MaiChart:
                 shortid=self.shortid,
                 difficulty=self.difficulty,
                 server=server,
+                provider='unknown',
+                user_id=-1,
                 achievement=-100
             )
         return ach
