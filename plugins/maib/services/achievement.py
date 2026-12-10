@@ -6,7 +6,7 @@ from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
 from ..utils.sync import LyraRecordV3
 from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ._refresh import _refresh_user_charts_dxrating
-from ._refactoring._record import add_record_batch, get_record_achs, upd_ach_batch
+from ._refactoring._record import add_record_batch, get_record_achs
 from . import _models as db
 
 from sqlalchemy import select
@@ -213,19 +213,27 @@ async def is_diving_fish_source_current(*, qq: int, hash: str) -> bool:
         return old_hash == hash
 
 
-async def update_achievements(*, qq: int, ach_list: Sequence[MaiChartAch], server: Server,
+async def update_achievements(*, achs: Sequence[MaiChartAch], 
+                              server: Server, provider: str, qq: int,
                               diving_fish_hash: Optional[str] = None) -> MaiChartAchDiffReport:
     """上传成绩并返回报告，支持自动更新 hash。
 
     Args:
-        qq: 成绩所属用户的 QQ 号。
-        ach_list: 待写入的成绩列表。
+        achs: 待写入的成绩列表。
         server: 服务器类型。
+        provider: 成绩来源。
+        qq: 成绩所属用户的 QQ 号。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
     async with get_session() as session:
-        report = await upd_ach_batch(qq=qq, ach_list=ach_list, server=server, session=session)
-        if server == Server.CN and diving_fish_hash is not None:
+        report = await _update_achievements(
+            server=server,
+            provider=provider,
+            qq=qq,
+            achs=achs,
+            session=session
+        )
+        if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
         await session.commit()
 
@@ -244,7 +252,13 @@ async def ingest_records(records: Sequence[LyraRecordV3], *, qq: int) -> MaiChar
         record_keys = list(record_keys)
         ach_list = await get_record_achs(qq=qq, record_keys=record_keys, session=session)
         if ach_list:
-            report = await upd_ach_batch(qq=qq, ach_list=ach_list, session=session, server=Server.JP)
+            report = await _update_achievements(
+                server=ach_list[0].server,
+                provider=ach_list[0].provider or DEFAULT_PROVIDER[ach_list[0].server],
+                qq=qq,
+                achs=ach_list,
+                session=session
+            )
         else:
             report = MaiChartAchDiffReport(server=Server.JP)
         for title, difficulty in unmatched_items:

@@ -107,14 +107,14 @@ async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
 
 # --- CN 更新线路---
 
-async def get_sy_and_upload(user_id: int) -> MaiChartAchDiffReport:
+async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
     # 获取水鱼数据
-    data = await network.DivingFish.dev_player_records(qq=user_id)
+    data = await network.DivingFish.dev_player_records(qq=qq)
     records = data.pop('records', []) if data else []
 
     # records 稳定哈希一致时，直接短路跳过上传流程
     sy_hash = await _build_sy_records_hash(records)
-    is_new = await services.achievement.is_diving_fish_source_current(qq=user_id, hash=sy_hash)
+    is_new = await services.achievement.is_diving_fish_source_current(qq=qq, hash=sy_hash)
     if is_new:
         return MaiChartAchDiffReport()
 
@@ -123,7 +123,13 @@ async def get_sy_and_upload(user_id: int) -> MaiChartAchDiffReport:
     if data is None or achs is None:
         return MaiChartAchDiffReport(server=Server.CN)
 
-    return await services.achievement.update_achievements(qq=user_id, ach_list=achs, server=Server.CN, diving_fish_hash=sy_hash)
+    return await services.achievement.update_achievements(
+        achs=achs,
+        server=Server.CN,
+        provider="diving-fish",
+        qq=qq,
+        diving_fish_hash=sy_hash
+    )
 
 
 
@@ -301,7 +307,12 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
             report = MaiChartAchDiffReport(server=Server.JP)
         else:
             try:
-                report = await services.achievement.update_achievements(qq=user_id, ach_list=legacy_result.ach_list, server=Server.JP)
+                report = await services.achievement.update_achievements(
+                    achs=legacy_result.ach_list,
+                    server=Server.JP,
+                    provider="lyrasync-oto",
+                    qq=user_id
+                )
             except Exception as e:
                 logger.error(f"数据库写入崩溃: {e}")
                 await matcher.finish("同步到数据库时出错了……请联系监护人确认情况哦qwq")
