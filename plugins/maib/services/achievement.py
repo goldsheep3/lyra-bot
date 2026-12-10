@@ -1,8 +1,11 @@
-from typing import Optional, Sequence
+from typing import Optional, Sequence, NamedTuple
+from datetime import datetime, timezone
 
-from ..utils.models import MaiChartAch, Server
-from ..utils.report import MaiChartAchDiffReport
+from ..utils.models import MaiChartAch, Server, ChartID, AchKey
+from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
 from ..utils.sync import LyraRecordV3
+from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
+from ._refresh import _refresh_user_charts_dxrating
 from ._refactoring._record import add_record_batch, get_record_achs, upd_ach_batch
 from . import _models as db
 
@@ -11,6 +14,170 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from nonebot_plugin_datastore import create_session as get_session
 
+
+def _deduplicate_achs(
+    achs: Sequence[MaiChartAch],
+    *,
+    qq: int,
+    server: Server,
+    provider: str
+) -> Sequence[MaiChartAch]:
+    """进行去重"""
+    unique: dict[ChartID, MaiChartAch] = {}
+
+    for a in achs:
+        ach = a.copy()
+        ach.server = server
+        ach.provider = provider
+        ach.user_id = qq
+        key = ach.chartid
+        previous = unique.get(key)
+        if previous is None:
+            unique[key] = ach
+        else:
+            previous.update(ach)
+
+    return list(unique.values())
+
+async def _load_chart_map(
+    *,
+    shortids: Sequence[int],
+    session: AsyncSession,
+) -> dict[ChartID, db.MaiChart]:
+    statement = (
+        select(db.MaiChart)
+        .options(selectinload(db.MaiChart.maidata))
+        .where(db.MaiChart.shortid.in_(shortids))
+    )
+    charts = (await session.execute(statement)).scalars().all()
+    return {
+        ChartID(chart.shortid, chart.difficulty): chart
+        for chart in charts
+    }
+
+async def _load_existing_ach_map(
+    *,
+    server: Server,
+    provider: str,
+    qq: int,
+    shortids: Sequence[int],
+    session: AsyncSession,
+) -> dict[AchKey, db.MaiChartAch]:
+    statement = (
+        select(db.MaiChartAch)
+        .options(selectinload(db.MaiChartAch.chart))
+        .where(
+            db.MaiChartAch.shortid.in_(shortids),
+            db.MaiChartAch.qq == qq,
+            db.MaiChartAch.server == server,
+            db.MaiChartAch.provider == provider,
+        )
+    )
+    rows = (await session.execute(statement)).scalars().all()
+    return {
+        AchKey(ach.shortid, ach.difficulty, ach.server, ach.provider): ach
+        for ach in rows
+    }
+
+def _new_ach(ach: MaiChartAch, *, chart_id: int) -> db.MaiChartAch:
+    default_datetime = DEFAULT_DATETIME
+    if ach.update_at.utcoffset() is None:
+        default_datetime = default_datetime.replace(tzinfo=None)
+    if ach.update_at <= default_datetime:
+        ach.update_at = datetime.now(timezone.utc)
+    if ach.provider == "":
+        ach.provider = DEFAULT_PROVIDER.get(ach.server, UNKNOWN_PROVIDER)
+
+    return db.MaiChartAch(
+        chart_id=chart_id,  # TODO 未来改为 (shortid, difficulty) 作为 PK，弃用独立数字 chart_id
+        shortid=ach.shortid,
+        difficulty=ach.difficulty,
+        qq=ach.user_id,
+        server=ach.server,
+        provider=ach.provider,
+        achievement=round(ach.achievement * 10000),
+        dxscore=ach.dxscore,
+        combo=ach.combo,
+        sync=ach.sync,
+        update_at=ach.update_at,
+    )
+
+async def _update_achievements(
+    *,
+    server: Server,
+    provider: str,
+    qq: int,
+    achs: Sequence[MaiChartAch],
+    session: AsyncSession,
+) -> MaiChartAchDiffReport:
+    report = MaiChartAchDiffReport(server=server)
+    achs = _deduplicate_achs(achs, qq=qq, server=server, provider=provider)
+    if not achs:
+        return report
+
+    shortids = [ach.shortid for ach in achs]
+    chart_map = await _load_chart_map(shortids=shortids, session=session)
+    existing_map = await _load_existing_ach_map(
+        server=server, provider=provider, qq=qq, shortids=shortids, session=session
+    )
+    affected_chartids: set[ChartID] = set()
+
+    for ach in achs:
+        chartid, achkey = ach.chartid, ach.achkey
+        chart = chart_map.get(chartid)
+        if chart is None:
+            # TODO report 的语义也需要二次确认，并修改为 NamedTuple 而非 tuple
+            # 目前看来，是 id + name + difficulty
+            # 要改的话可以改成 *chartid + name
+            report.no_data_song.append((ach.shortid, f"id{ach.shortid}", ach.difficulty))
+            continue
+
+        db_existing_ach = existing_map.get(achkey)
+        if db_existing_ach is None:
+            # 谱面成绩新增
+            db_new_ach = _new_ach(ach, chart_id=chart.id)
+            session.add(db_new_ach)
+            # TODO Diff 也缺 provider，我真服啦
+            report.new_song.append(MaiChartAchDiff(
+                shortid=chart.shortid,
+                difficulty=chart.difficulty,
+                title=chart.maidata.title if chart.maidata else f"id{chart.shortid}",
+                server=server,
+                new_ach=ach,
+                old_ach=None
+            ))
+        else:
+            # 谱面成绩更新
+            old_ach = db_existing_ach.to_utils()
+            if not old_ach.has_update(ach):
+                report.no_update_song_count += 1
+                continue
+            db_existing_ach.update(ach)
+            report.updated_song.append(MaiChartAchDiff(
+                shortid=chart.shortid,
+                difficulty=chart.difficulty,
+                title=chart.maidata.title if chart.maidata else f"id{chart.shortid}",
+                server=server,
+                new_ach=db_existing_ach.to_utils(),
+                old_ach=old_ach
+            ))
+        affected_chartids.add(chartid)
+    await session.flush()
+
+    # 受影响成绩和个人缓存更新
+    await _refresh_user_charts_dxrating(
+        qq=qq,
+        server=server,
+        chartids=affected_chartids,
+        session=session
+    )
+    return report
+
+
+
+
+
+# ---
 
 async def _get_last_diving_fish_hash(*, qq: int, session: AsyncSession) -> Optional[str]:
     stmt = (

@@ -33,6 +33,26 @@ __all__ = [
 ]
 
 
+# ======== Payload 模型 ========
+
+class ChartID(NamedTuple):
+    shortid: int
+    difficulty: int
+
+class ChartData(NamedTuple):
+    maidata: MaiData
+    difficulty: int
+    dxrating: int
+
+class AchKey(NamedTuple):
+    shortid: int
+    difficulty: int
+    server: Server
+    provider: str
+
+
+# ======== dataclass 模型 ========
+
 @dataclass
 class MaiAlias:
     """maimai 歌曲别名信息"""
@@ -56,6 +76,14 @@ class MaiChartAch:
     combo: int = 0
     sync: int = 0
     update_at: datetime = DEFAULT_DATETIME
+
+    @property
+    def chartid(self) -> ChartID:
+        return ChartID(self.shortid, self.difficulty)
+
+    @property
+    def achkey(self) -> AchKey:
+        return AchKey(self.shortid, self.difficulty, self.server, self.provider)
 
     @property
     def dxscore_star_count(self) -> int:
@@ -84,9 +112,19 @@ class MaiChartAch:
         if self.server != other.server:
             raise ValueError("只能操作相同服务器的成绩数据")
 
+    def has_update(self, other: MaiChartAch) -> bool:
+        """检查传入的相比于当前对象是否有任何提升"""
+        self._check_compatibility(other)
+        return any([
+            self.achievement < other.achievement,
+            self.dxscore < other.dxscore,
+            self.combo < other.combo,
+            self.sync < other.sync
+        ])
+
     def update(self, other: MaiChartAch):
         """合并更新成就数据到当前对象"""
-        if not other > self:
+        if not self.has_update(other):
             # 无任何提升，合并和不合并等效
             return
         
@@ -114,13 +152,25 @@ class MaiChartAch:
         )
 
     def __gt__(self, other: MaiChartAch) -> bool:
-        """比较成就数据是否有任何提升"""
-        self._check_compatibility(other)
-        
-        return (self.achievement > other.achievement
-            or self.dxscore > other.dxscore
-            or self.combo > other.combo
-            or self.sync > other.sync)
+        if not isinstance(other, MaiChartAch):
+            return NotImplemented
+        return other.has_update(self)
+
+    def copy(self) -> MaiChartAch:
+        """返回当前对象的副本"""
+        return MaiChartAch(
+            shortid=self.shortid,
+            difficulty=self.difficulty,
+            server=self.server,
+            provider=self.provider,
+            user_id=self.user_id,
+            achievement=self.achievement,
+            dxscore=self.dxscore,
+            dxscore_max=self.dxscore_max,
+            combo=self.combo,
+            sync=self.sync,
+            update_at=self.update_at
+        )
 
 
 @dataclass
@@ -493,22 +543,12 @@ class MaiUser:
         return ver
 
 
-class ChartID(NamedTuple):
-    shortid: int
-    difficulty: int
-
-class ChartData(NamedTuple):
-    maidata: MaiData
-    difficulty: int
-    dxrating: int
-
-def _default_providers_factory() -> dict[Server, str]:
-    return {server: DEFAULT_PROVIDER[server] for server in Server}
-
 @dataclass
 class LMaiB50AllData:
     dxrating: LMaiDXRatingData
-    providers: dict[Server, str] = field(default_factory=_default_providers_factory)
+    providers: dict[Server, str] = field(
+        default_factory=lambda: {server: DEFAULT_PROVIDER[server] for server in Server}
+    )
     special_tag: B50SpecialTag = B50SpecialTag.STANDARD
     b35: Sequence[ChartData] = field(default_factory=list)
     b15: Sequence[ChartData] = field(default_factory=list)
