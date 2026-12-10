@@ -88,8 +88,7 @@ async def _process_uploaded_payload(user_id: int, payload: str) -> None:
         if not file_version.startswith("v0.3."):
             raise ValueError(f"unsupported_version:{file_version}")
 
-        parsed_result = build_lyra_records_v3(file_data, user_id=user_id)
-        report = await services.achievement.ingest_records(parsed_result.records, qq=user_id)
+        report = await services.achievement.ingest_records(file_data, qq=user_id)
         logger.info("maib 在线同步后台处理完成: %s", report)
     except Exception:
         logger.exception("maib 在线同步后台处理失败: user_id=%s", user_id)

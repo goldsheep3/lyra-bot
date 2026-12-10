@@ -5,10 +5,8 @@ from sqlalchemy import select
 from nonebot_plugin_datastore import create_session as get_session
 
 from .. import _models as db
+from .._config import INSERT_CHUNK_SIZE, SELECT_CHUNK_SIZE
 
-
-_INSERT_CHUNK_SIZE = 1024
-_SELECT_CHUNK_SIZE = 4096
 
 class Alias(NamedTuple):
     shortid: int
@@ -33,8 +31,8 @@ async def sync_aliases(aliases: set[Alias], *, create_qq: int) -> None:
     
         # SELECT
         alias_list = list(aliases)
-        for i in range(0, len(alias_list), _SELECT_CHUNK_SIZE):
-            schunk = alias_list[i:i + _SELECT_CHUNK_SIZE]
+        for i in range(0, len(alias_list), SELECT_CHUNK_SIZE):
+            schunk = alias_list[i:i + SELECT_CHUNK_SIZE]
             existing_ids = set(
                 (await session.execute(
                     select(db.MaiData.shortid)
@@ -43,7 +41,7 @@ async def sync_aliases(aliases: set[Alias], *, create_qq: int) -> None:
                 )).scalars().all()
             )
             
-            for j in range(0, len(schunk), _INSERT_CHUNK_SIZE):
+            for j in range(0, len(schunk), INSERT_CHUNK_SIZE):
                 ichunk = [
                     {
                         "shortid": alias.shortid,
@@ -51,7 +49,7 @@ async def sync_aliases(aliases: set[Alias], *, create_qq: int) -> None:
                         "create_qq": create_qq,
                         "create_at": create_at
                     }
-                    for alias in schunk[j:j + _INSERT_CHUNK_SIZE]
+                    for alias in schunk[j:j + INSERT_CHUNK_SIZE]
                     if alias.shortid in existing_ids
                 ]
                 if not ichunk:

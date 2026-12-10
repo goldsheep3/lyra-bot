@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Optional, Literal, TypedDict, NamedTuple, Sequence
 from contextlib import contextmanager, ExitStack
 from collections.abc import Generator
 from PIL import Image
+import orjson
 
 from nonebot import logger
 from nonebot_plugin_localstore import get_plugin_data_dir
@@ -571,3 +573,87 @@ class LMaiB50LiteData(_LMaiB50DataBase):
 class LMaiB50Data(_LMaiB50DataBase):
     b35: Sequence[ChartData] = field(default_factory=list)
     b15: Sequence[ChartData] = field(default_factory=list)
+
+
+@dataclass
+class MaiRecord:
+    record_id: Optional[int]
+    title: str
+    cabinet: Literal["SD", "DX"]
+    shortid: Optional[int]
+    difficulty: int
+    server: Server
+    provider: str
+    qq: int
+    category: Literal["history", "best"]
+    achievement: int
+    dxscore: int
+    combo: int
+    sync: int
+    play_at: datetime
+    update_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @staticmethod
+    def from_ach(
+        ach: MaiChartAch,
+        title: str,
+        cabinet: Literal["SD", "DX"],
+        qq: int,
+        category: Literal["history", "best"]
+    ) -> MaiRecord:
+        return MaiRecord(
+            record_id=None,
+            title=title,
+            cabinet=cabinet,
+            shortid=ach.shortid,
+            difficulty=ach.difficulty,
+            server=ach.server,
+            provider=ach.provider,
+            qq=qq,
+            category=category,
+            achievement=int(round(ach.achievement*10000)),
+            dxscore=ach.dxscore,
+            combo=ach.combo,
+            sync=ach.sync,
+            play_at=ach.update_at,
+            update_at=ach.update_at
+        )
+
+    def hash(self) -> str:
+        """生成用于数据库进行校验的记录哈希"""
+        payload = {
+            "qq": self.qq,
+            "title": self.title.strip(),
+            "cabinet": self.cabinet.upper(),
+            "difficulty": self.difficulty,
+            "category": self.category,
+            "server": self.server.value,
+            "provider": self.provider.strip(),
+            "achievement": self.achievement,
+            "dxscore": self.dxscore,
+            "combo": self.combo,
+            "sync": self.sync,
+            "play_at": int(self.play_at.timestamp()),
+        }
+        payload_bytes = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+        return hashlib.sha256(payload_bytes).hexdigest()
+
+    @property
+    def record_hash(self) -> str:
+        return self.hash()
+
+@dataclass
+class MaiRecordBox:
+    records: list[MaiRecord] = field(default_factory=list)
+    # title, diff (text)
+    invalid_diff_title_diffstr_tuples: set[tuple[str, str]] = field(default_factory=set)
+    parse_failed_titles: set[str] = field(default_factory=set)
+
+    def add(self, record: MaiRecord):
+        self.records.append(record)
+
+    def invalid(self, title: str, difficulty: str):
+        self.invalid_diff_title_diffstr_tuples.add((title, difficulty))
+
+    def parse_failed(self, title: str):
+        self.parse_failed_titles.add(title)

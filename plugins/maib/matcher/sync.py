@@ -342,24 +342,17 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         # v0.3.0 / *.json.gz.b64 版本的导入逻辑
         await matcher.send("lyra-maisync3 脚本数据导入中~请稍等片刻~")
 
-        parsed_result = build_lyra_records_v3(file_data, user_id=user_id)
-
         try:
-            report = await services.achievement.ingest_records(parsed_result.records, qq=user_id)
+            report = await services.achievement.ingest_records(file_data, qq=user_id)
         except Exception as e:
             logger.error(f"成绩记录入库失败: {e}")
             await matcher.finish("同步到数据库时出错了……请联系监护人确认情况哦qwq")
             return
 
-        for title_diff in parsed_result.invalid_diff_items:
-            report.other_error_song.append({"type": "invalid_diff", "msg": title_diff})
-        for title_failed in parsed_result.parse_failed_items:
-            report.other_error_song.append({"type": "parse_failed", "msg": title_failed})
-
         summary_text, diff_img = build_diff_report(
             report,
             file_count=len(file_data),
-            parsed_count=len(parsed_result.records),
+            parsed_count=report.parsed_count,
         )
 
         payload: list[tuple[str, Any]] = [("text", summary_text)]

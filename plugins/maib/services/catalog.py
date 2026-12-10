@@ -1,4 +1,4 @@
-from typing import Literal, Optional, Sequence
+from typing import Literal, Optional, Sequence, NamedTuple
 
 from .. import config
 from sqlalchemy import func, or_, select
@@ -163,6 +163,23 @@ async def _search_maidata_wothout_ach(
         session=session,
     )
 
+class MaiDataIDTuple(NamedTuple):
+    shortid: int
+    title: str
+    cabinet: Literal['SD', 'DX']
+
+async def _search_maidata_list(titles: Sequence[str], *, session: AsyncSession) -> Sequence[MaiDataIDTuple]:
+    if not titles:
+        return []
+    stmt = (
+        select(db.MaiData.shortid, db.MaiData.title, db.MaiData.cabinet)
+        .where(db.MaiData.title.in_({title for title in titles}))
+    )
+    result = await session.execute(stmt)
+    return [
+        MaiDataIDTuple(shortid, title, cabinet)
+        for shortid, title, cabinet in result.fetchall()
+    ]
 
 # ====== Public API ======
 

@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, cast
 
 import orjson
 
-from .models import MaiChartAch, MaiData
+from .models import MaiChartAch, MaiData, MaiRecord, MaiRecordBox
 from .enums import Server
 from ..utils.map import Difficulties, Combos, Syncs
 
@@ -62,6 +62,7 @@ class LegacyLyraImportResult:
     parse_failed_items: list[str] = field(default_factory=list)
 
 
+# For: `~/services/achievement.py`, `~/services/refactoring/_record.py`
 @dataclass(slots=True)
 class LyraRecordV3:
     """v0.3.0 成绩记录的标准化结果。"""
@@ -89,6 +90,7 @@ class LyraRecordImportResultV3:
     parse_failed_items: list[str] = field(default_factory=list)
 
 
+# For: `/webapi/__init__.py`, `~/matcher/sync.py`
 def parse_lyra_maisync_data(raw_bytes: bytes) -> tuple[Any, str]:
     """解析 lyra-maisync 的 json.gz.base64 数据。"""
     try:
@@ -226,6 +228,43 @@ def normalize_lyra_record_v3(record: Mapping[str, Any], *, user_id: int) -> Lyra
         ),
     )
 
+def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
+    title = str(record.get('title', '')).strip()
+    if not title:
+        raise ValueError('空标题记录')
+
+    difficulty = Difficulties.find_id(str(record.get('diff', ''))) or -1
+    if difficulty < 0:
+        raise KeyError(f"{title}[{record.get('diff', '?')}]")
+
+    play_timestamp = int(record.get('play_time', 0))
+    if play_timestamp <= 0:
+        raise ValueError(f'非法游玩时间: {record.get("play_time")!r}')
+
+    cabinet = _normalize_cabinet(record.get('cabinet', 'sd')).upper()
+    assert cabinet in ('SD', 'DX')
+    record_type = _normalize_record_type(record.get('type', 'history'))
+    assert record_type in ('history', 'best')
+    achievement = int(round(float(record.get('achievement', 0.0)) * 10000))
+
+    return MaiRecord(
+        record_id=None,
+        title=title,
+        cabinet=cabinet,
+        shortid=None,
+        difficulty=difficulty,
+        server=Server.parse(record.get('server', 'JP')),
+        provider=str(record.get('provider', '')).strip(),
+        qq=qq,
+        category=record_type,
+        achievement=achievement,
+        dxscore=int(record.get('dxscore', 0)),
+        combo=Combos.find_id(record.get('combo', '')) or 0,
+        sync=Syncs.find_id(record.get('sync', '')) or 0,
+        play_at=datetime.fromtimestamp(play_timestamp),
+        update_at=datetime.fromtimestamp(play_timestamp)
+    )
+
 
 def _format_parse_failed_title(record: Mapping[str, Any]) -> str:
     return str(record.get('title', '')).strip() or '(无标题)'
@@ -242,6 +281,7 @@ def _append_unique(items: list[str], value: str) -> None:
         items.append(value)
 
 
+# For: `/webapi/__init__.py`, `~/matcher/sync.py`
 def build_lyra_records_v3(
     file_data: Sequence[Mapping[str, Any]],
     *,
@@ -261,7 +301,22 @@ def build_lyra_records_v3(
 
     return result
 
+def build_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiRecordBox:
+    records = MaiRecordBox()
+    for raw_record in file_data:
+        title = str(raw_record.get('title', '')).strip() or 'Unknown'
+        try:
+            record = normalize_record(raw_record, qq=qq)
+            records.add(record)
+        except KeyError:
+            diff = raw_record.get('diff', '?')
+            records.invalid(title, diff)
+        except Exception:
+            records.parse_failed(title)
+    return records
 
+
+# For: `~/matcher/sync.py`
 async def build_legacy_lyra_ach_list(
     file_data: Sequence[Mapping[str, Any]],
     *,
@@ -350,6 +405,7 @@ def parse_sy_player_record(maidata: MaiData, records: list, server: Server = Ser
     
     return maidata        
 
+# For: `~/matcher/sync.py`
 def get_sy_records(records: list[dict]) -> list[MaiChartAch]:
     """解析水鱼记录为成就对象"""
     return [

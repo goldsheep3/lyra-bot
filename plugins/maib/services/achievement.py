@@ -1,15 +1,15 @@
-from typing import Optional, Sequence, NamedTuple
+from typing import Optional, Sequence, Mapping, Any
 from datetime import datetime, timezone
 
 from ..utils.models import MaiChartAch, Server, ChartID, AchKey
 from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
-from ..utils.sync import LyraRecordV3
+from ..utils.sync import build_records
 from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ._refresh import _refresh_user_charts_dxrating
-from ._refactoring._record import add_record_batch, get_record_achs
+from ._record import update_records
 from . import _models as db
 
-from sqlalchemy import select
+from sqlalchemy import select, func, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from nonebot_plugin_datastore import create_session as get_session
@@ -174,9 +174,6 @@ async def _update_achievements(
     return report
 
 
-
-
-
 # ---
 
 async def _get_last_diving_fish_hash(*, qq: int, session: AsyncSession) -> Optional[str]:
@@ -239,29 +236,98 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
 
     return report
 
-# [Deprecated]
-async def ingest_records(records: Sequence[LyraRecordV3], *, qq: int) -> MaiChartAchDiffReport:
-    """批量上传 LyraRecordV3 成绩记录并返回报告。
+async def _get_achs_from_records(
+    chartids: set[ChartID],
+    *,
+    server: Server,
+    provider: str,
+    qq: int,
+    session: AsyncSession
+) -> list[MaiChartAch]:
+    if not chartids:
+        return []
 
-    Args:
-        records: 待导入的原始游玩记录。
-        qq: 记录所属用户的 QQ 号。
-    """
-    async with get_session() as session:
-        record_keys, unmatched_items = await add_record_batch(qq=qq, records=records, session=session)
-        record_keys = list(record_keys)
-        ach_list = await get_record_achs(qq=qq, record_keys=record_keys, session=session)
-        if ach_list:
-            report = await _update_achievements(
-                server=ach_list[0].server,
-                provider=ach_list[0].provider or DEFAULT_PROVIDER[ach_list[0].server],
-                qq=qq,
-                achs=ach_list,
-                session=session
-            )
-        else:
-            report = MaiChartAchDiffReport(server=Server.JP)
-        for title, difficulty in unmatched_items:
-            report.no_data_song.append((0, title, difficulty))
-        await session.commit()
+    # 直接取汇总，行内直接可获取每个谱面单行的结果
+    stmt_record = (
+        select(
+            db.MaiRecord.shortid,
+            db.MaiRecord.difficulty,
+            func.max(db.MaiRecord.achievement).label("max_achievement"),
+            func.max(db.MaiRecord.dxscore).label("max_dxscore"),
+            func.max(db.MaiRecord.combo).label("max_combo"),
+            func.max(db.MaiRecord.sync).label("max_sync"),
+            func.max(db.MaiRecord.play_at).label("last_play_at"),
+        )
+        .where(
+            db.MaiRecord.user_id == qq,
+            tuple_(db.MaiRecord.shortid, db.MaiRecord.difficulty).in_(chartids),
+            db.MaiRecord.server == server,
+            # db.MaiRecord.provider == provider,
+        )
+        .group_by(db.MaiRecord.shortid, db.MaiRecord.difficulty)
+    )
+    aggregated_rows = (await session.execute(stmt_record)).all()
+
+    achs: list[MaiChartAch] = []
+    for row in aggregated_rows:
+        ach = MaiChartAch(
+            shortid=row.shortid,
+            difficulty=row.difficulty,
+            server=server,
+            provider=provider,
+            user_id=qq,
+            achievement=row.max_achievement / 10000,
+            dxscore=row.max_dxscore,
+            combo=row.max_combo,
+            sync=row.max_sync,
+            update_at=row.last_play_at or datetime.now(timezone.utc),
+        )
+        achs.append(ach)
+    return achs
+
+async def _update_achievements_from_records(
+    chartids: set[ChartID],
+    *,
+    server: Server,
+    provider: str,
+    qq: int,
+    session: AsyncSession
+) -> MaiChartAchDiffReport:
+    report = MaiChartAchDiffReport(server=server)
+    if not chartids:
         return report
+    achs = await _get_achs_from_records(
+        chartids=chartids,
+        server=server,
+        provider=provider,
+        qq=qq,
+        session=session
+    )
+    return await _update_achievements(
+        server=server,
+        provider=provider,
+        qq=qq,
+        achs=achs,
+        session=session,
+    )
+
+async def ingest_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiChartAchDiffReport:
+    records = build_records(file_data, qq=qq)
+    async with get_session() as session:
+        result = await update_records(records=records.records, qq=qq, session=session)
+        report = await _update_achievements_from_records(
+            chartids=result["affected_chartids"],
+            server=Server.JP,
+            provider=DEFAULT_PROVIDER[Server.JP],
+            qq=qq,
+            session=session
+        )
+        await session.commit()
+    for title, difficulty in records.invalid_diff_title_diffstr_tuples:
+        report.other_error_song.append({"type": "invalid_diff", "msg": f"{title or "unknown"}[{difficulty or "?"}]"})
+    for title in records.parse_failed_titles:
+        report.other_error_song.append({"type": "parse_failed", "msg": title or "unknown"})
+    for title, cabinet, difficulty in result["unmatched"]:
+        report.no_data_song.append((0, f"{title}[{cabinet}]", difficulty))
+    report.parsed_count = len(records.records)
+    return report

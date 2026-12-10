@@ -86,6 +86,7 @@ class MaiChartAchDiffReport:
     new_song: list[MaiChartAchDiff] = field(default_factory=list)
     no_data_song: list[tuple[int, str, int]] = field(default_factory=list)  # (曲目 ID, 曲目名, 难度) 列表，表示没有数据的谱面
     other_error_song: list[dict] = field(default_factory=list)
+    parsed_count: int = 0
 
     @property
     def has_changes(self) -> bool:
