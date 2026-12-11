@@ -262,7 +262,7 @@ async def _get_achs_from_records(
             db.MaiRecord.user_id == qq,
             tuple_(db.MaiRecord.shortid, db.MaiRecord.difficulty).in_(chartids),
             db.MaiRecord.server == server,
-            # db.MaiRecord.provider == provider,
+            db.MaiRecord.provider == provider,
         )
         .group_by(db.MaiRecord.shortid, db.MaiRecord.difficulty)
     )

@@ -13,6 +13,7 @@ import orjson
 
 from .models import MaiChartAch, MaiData, MaiRecord, MaiRecordBox
 from .enums import Server
+from .constants import DEFAULT_PROVIDER
 from ..utils.map import Difficulties, Combos, Syncs
 
 
@@ -246,6 +247,7 @@ def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
     record_type = _normalize_record_type(record.get('type', 'history'))
     assert record_type in ('history', 'best')
     achievement = int(round(float(record.get('achievement', 0.0)) * 10000))
+    server = Server.parse(record.get('server', 'JP'))
 
     return MaiRecord(
         record_id=None,
@@ -253,8 +255,8 @@ def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
         cabinet=cabinet,
         shortid=None,
         difficulty=difficulty,
-        server=Server.parse(record.get('server', 'JP')),
-        provider=str(record.get('provider', '')).strip(),
+        server=server,
+        provider=DEFAULT_PROVIDER[server],
         qq=qq,
         category=record_type,
         achievement=achievement,
