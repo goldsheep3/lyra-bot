@@ -304,6 +304,9 @@ def build_lyra_records_v3(
 def build_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiRecordBox:
     records = MaiRecordBox()
     for raw_record in file_data:
+        if not isinstance(raw_record, Mapping):
+            records.parse_failed(f"[unexpected type]{raw_record:16}")
+            continue
         title = str(raw_record.get('title', '')).strip() or 'Unknown'
         try:
             record = normalize_record(raw_record, qq=qq)
