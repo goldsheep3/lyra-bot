@@ -599,7 +599,9 @@ class MaiRecord:
         title: str,
         cabinet: Literal["SD", "DX"],
         qq: int,
-        category: Literal["history", "best"]
+        category: Literal["history", "best"],
+        *,
+        play_at: datetime | None = None,
     ) -> MaiRecord:
         return MaiRecord(
             record_id=None,
@@ -607,7 +609,7 @@ class MaiRecord:
             cabinet=cabinet,
             shortid=ach.shortid,
             difficulty=ach.difficulty,
-            server=ach.server,
+            server=Server.parse(ach.server),
             provider=ach.provider,
             qq=qq,
             category=category,
@@ -615,7 +617,7 @@ class MaiRecord:
             dxscore=ach.dxscore,
             combo=ach.combo,
             sync=ach.sync,
-            play_at=ach.update_at,
+            play_at=play_at if play_at is not None else ach.update_at,
             update_at=ach.update_at
         )
 

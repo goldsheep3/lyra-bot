@@ -4,7 +4,7 @@ from typing import Collection, Iterator, Sequence, TypedDict, NamedTuple, Litera
 from ..utils.models import ChartID, MaiRecord
 from . import _models as db
 from .catalog import _search_maidata_list
-from ._config import UPDATE_CHUNK_SIZE
+from ._config import INSERT_CHUNK_SIZE, UPDATE_CHUNK_SIZE
 
 from sqlalchemy import select, update, case, Table
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +53,7 @@ def _new_record(record: MaiRecord) -> db.MaiRecord:
         combo=record.combo,
         sync=record.sync,
         play_at=record.play_at,
+        update_at=record.update_at,
         record_hash=record.record_hash
     )
 
@@ -81,9 +82,6 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
         return RecordUpdateResult(affected_chartids=set(), unmatched=set())
     result = RecordUpdateResult(affected_chartids=set(), unmatched=set())
     titles = {record.title for record in records}
-    insert_rows: list[MaiRecord] = []
-    backfill_map: dict[str, int] = {}
-    
     shortid_map = await _load_unique_shortids(titles, session=session)
 
     for record in records:
@@ -96,11 +94,13 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
         else:
             record.shortid = shortid
             result["affected_chartids"].add(ChartID(shortid, record.difficulty))
-            backfill_map[record.record_hash] = shortid
+    await _persist_records(records, session=session)
+    return result
 
-        insert_rows.append(record)
 
-    # 方言检查
+async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSession) -> None:
+    if not records:
+        return
     dialect_name = session.get_bind().dialect.name
     if dialect_name == "sqlite":
         from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -112,13 +112,13 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
         native_insert = None
 
     if native_insert is not None:
-        # INSERT
-        stmt = native_insert(db.MaiRecord).values([
-            _new_record_dict(record) for record in insert_rows
-        ])
-        stmt = stmt.on_conflict_do_nothing(index_elements=["record_hash"])
-        await session.execute(stmt)
-        # UPDATE
+        rows = [_new_record_dict(record) for record in records]
+        for start in range(0, len(rows), INSERT_CHUNK_SIZE):
+            stmt = native_insert(db.MaiRecord).values(rows[start:start + INSERT_CHUNK_SIZE])
+            await session.execute(stmt.on_conflict_do_nothing(index_elements=["record_hash"]))
+        backfill_map = {
+            row["record_hash"]: row["shortid"] for row in rows if row["shortid"] is not None
+        }
         if backfill_map:
             table = db.MaiRecord.__table__
             assert isinstance(table, Table)
@@ -136,7 +136,7 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
                     .values(shortid=shortid_case)
                 )
     else:
-        for record in insert_rows:
+        for record in records:
             stmt = select(db.MaiRecord).where(
                 db.MaiRecord.record_hash == record.record_hash
             )
@@ -145,5 +145,4 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
                 session.add(_new_record(record))
             elif existing.shortid is None and record.shortid is not None:
                 existing.shortid = record.shortid
-    return result
 

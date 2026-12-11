@@ -1,12 +1,12 @@
 from typing import Optional, Sequence, Mapping, Any
 from datetime import datetime, timezone
 
-from ..utils.models import MaiChartAch, Server, ChartID, AchKey
+from ..utils.models import MaiChartAch, MaiRecord, Server, ChartID, AchKey
 from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
 from ..utils.sync import build_records
 from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ._refresh import _refresh_user_charts_dxrating
-from ._record import update_records
+from ._record import _persist_records, update_records
 from . import _models as db
 
 from sqlalchemy import select, func, tuple_
@@ -85,9 +85,6 @@ def _new_ach(ach: MaiChartAch, *, chart_id: int) -> db.MaiChartAch:
         default_datetime = default_datetime.replace(tzinfo=None)
     if ach.update_at <= default_datetime:
         ach.update_at = datetime.now(timezone.utc)
-    if ach.provider == "":
-        ach.provider = DEFAULT_PROVIDER.get(ach.server, UNKNOWN_PROVIDER)
-
     return db.MaiChartAch(
         chart_id=chart_id,  # TODO 未来改为 (shortid, difficulty) 作为 PK，弃用独立数字 chart_id
         shortid=ach.shortid,
@@ -109,8 +106,10 @@ async def _update_achievements(
     qq: int,
     achs: Sequence[MaiChartAch],
     session: AsyncSession,
+    snapshot_at: datetime | None = None,
 ) -> MaiChartAchDiffReport:
     report = MaiChartAchDiffReport(server=server)
+    provider = provider or DEFAULT_PROVIDER.get(server, UNKNOWN_PROVIDER)
     achs = _deduplicate_achs(achs, qq=qq, server=server, provider=provider)
     if not achs:
         return report
@@ -121,6 +120,7 @@ async def _update_achievements(
         server=server, provider=provider, qq=qq, shortids=shortids, session=session
     )
     affected_chartids: set[ChartID] = set()
+    snapshots: list[MaiRecord] = []
 
     for ach in achs:
         chartid, achkey = ach.chartid, ach.achkey
@@ -135,8 +135,8 @@ async def _update_achievements(
         db_existing_ach = existing_map.get(achkey)
         if db_existing_ach is None:
             # 谱面成绩新增
-            db_new_ach = _new_ach(ach, chart_id=chart.id)
-            session.add(db_new_ach)
+            persisted_ach = _new_ach(ach, chart_id=chart.id)
+            session.add(persisted_ach)
             # TODO Diff 也缺 provider，我真服啦
             report.new_song.append(MaiChartAchDiff(
                 shortid=chart.shortid,
@@ -153,6 +153,7 @@ async def _update_achievements(
                 report.no_update_song_count += 1
                 continue
             db_existing_ach.update(ach)
+            persisted_ach = db_existing_ach
             report.updated_song.append(MaiChartAchDiff(
                 shortid=chart.shortid,
                 difficulty=chart.difficulty,
@@ -161,8 +162,18 @@ async def _update_achievements(
                 new_ach=db_existing_ach.to_utils(),
                 old_ach=old_ach
             ))
+        if snapshot_at is not None:
+            snapshots.append(MaiRecord.from_ach(
+                persisted_ach.to_utils(dxscore_max=chart.dxscore_max),
+                title=chart.maidata.title,
+                cabinet=chart.maidata.cabinet,
+                qq=qq,
+                category="best",
+                play_at=snapshot_at,
+            ))
         affected_chartids.add(chartid)
     await session.flush()
+    await _persist_records(snapshots, session=session)
 
     # 受影响成绩和个人缓存更新
     await _refresh_user_charts_dxrating(
@@ -228,7 +239,8 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             provider=provider,
             qq=qq,
             achs=achs,
-            session=session
+            session=session,
+            snapshot_at=datetime.now(timezone.utc),
         )
         if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
