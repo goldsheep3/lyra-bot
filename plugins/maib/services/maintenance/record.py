@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
@@ -40,13 +42,14 @@ async def _backfill_record_shortids(
         if chartid not in existing_chartids:
             continue
         record.shortid = chartid.shortid
-        batch = (record.user_id, Server.parse(record.server), record.provider)
+        batch = (record.qq, Server.parse(record.server), record.provider)
         affected.setdefault(batch, set()).add(chartid)
     return affected
 
 
 async def backfill_and_rebuild_achievements() -> None:
     """回填历史记录的乐曲 ID，并重建受影响用户的成绩。"""
+    submitted_at = datetime.now(timezone.utc)
     async with get_session() as session:
         affected = await _backfill_record_shortids(session=session)
         await session.flush()
@@ -57,5 +60,6 @@ async def backfill_and_rebuild_achievements() -> None:
                 provider=provider,
                 qq=qq,
                 session=session,
+                submitted_at=submitted_at,
             )
         await session.commit()

@@ -1,7 +1,7 @@
 import hashlib
 from pathlib import Path
 from typing import Optional, Any, cast
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import aiofiles
 import orjson
@@ -110,21 +110,17 @@ async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
 async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
     # 获取水鱼数据
     data = await network.DivingFish.dev_player_records(qq=qq)
-    records = data.pop('records', []) if data else []
+    records = data.get('records') if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        return MaiChartAchDiffReport(server=Server.CN)
 
     # records 稳定哈希一致时，直接短路跳过上传流程
     sy_hash = await _build_sy_records_hash(records)
-    is_new = await services.achievement.is_diving_fish_source_current(qq=qq, hash=sy_hash)
-    if is_new:
-        return MaiChartAchDiffReport()
-
-    achs = utils.sync.get_sy_records(records) if data else None
-    # 批量上传到数据库
-    if data is None or achs is None:
+    if await services.achievement.check_diving_fish(qq=qq, hash=sy_hash):
         return MaiChartAchDiffReport(server=Server.CN)
 
     return await services.achievement.update_achievements(
-        achs=achs,
+        achs=utils.sync.get_sy_records(records),
         server=Server.CN,
         provider="diving-fish",
         qq=qq,
@@ -134,25 +130,13 @@ async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
 
 
 async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> MaiChartAchDiffReport | None:
-    # 1. 统一获取 MaiUser 对象
-    maiuser = await services.user.get_or_create_from_qq(qq=qq)
-    
-    # 2. 缓存有效性检查
     if not ignore_cache_expire:
+        check_at = await services.user.get_diving_fish_check_at(qq=qq)
         cache_ttl = timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION)
-        # 兼容 naive/aware 时间戳：cn_update_at 在 PostgreSQL(timestamptz) 下是 aware、
-        # 在 SQLite 下是 naive，直接与 datetime.now() 相减会因类型不一致抛 TypeError，
-        # 故按 last_update 是否带时区选取同类型的 now。
-        last_update = maiuser.cn_update_time
-        now = datetime.now(last_update.tzinfo) if last_update.tzinfo is not None else datetime.now()
-        if now - last_update < cache_ttl:
-            # 缓存未过期，直接返回
+        if datetime.now(timezone.utc) - check_at < cache_ttl:
             return None
-    
-    # 3. 执行同步并获取差异报告
-    report = await get_sy_and_upload(qq)
-    
-    return report
+
+    return await get_sy_and_upload(qq)
 
 
 @sytb.handle()

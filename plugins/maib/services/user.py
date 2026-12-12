@@ -1,11 +1,13 @@
 """TO AID READY!"""
 from typing import Optional
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
 
 from ..utils.models import MaiUser
+from ..utils.constants import DEFAULT_DATETIME
 from .. import network
 from . import _models as db
 
@@ -30,6 +32,7 @@ async def _create_maiuser_with_username(*, qq: int, session: AsyncSession) -> db
     return maiuser
 
 async def _get_or_create_from_qq(*, qq: int, session: AsyncSession) -> db.MaiUser:
+    """获取或创建用户。创建新用户会进行提交"""
     maiuser = await _get_maiuser(qq=qq, session=session)
     if not maiuser:
         maiuser = await _create_maiuser_with_username(qq=qq, session=session)
@@ -46,6 +49,14 @@ async def get_or_create_from_qq(*, qq: int) -> MaiUser:
     async with get_session() as session:
         maiuser = await _get_or_create_from_qq(qq=qq, session=session)
     return maiuser.to_utils()
+
+
+async def get_diving_fish_check_at(*, qq: int) -> datetime:
+    async with get_session() as session:
+        checked_at = await session.scalar(select(db.MaiUser.diving_check_at).where(db.MaiUser.qq == qq))
+    if checked_at is None:
+        return DEFAULT_DATETIME
+    return checked_at.astimezone(timezone.utc) if checked_at.tzinfo else checked_at.replace(tzinfo=timezone.utc)
 
 
 async def _get_qq_from_tg(*, tg_id: int, session: AsyncSession) -> Optional[int]:

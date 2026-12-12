@@ -85,13 +85,14 @@ async def resolve_mapping(original_id: int, mapped_id: int):
             target.version_jp=source.version_jp
             target.version_cn=source.version_cn
             target.provider=source.provider
-            target.img_path=source.img_path
+            target.audio_path=source.audio_path
+            target.cover_path=source.cover_path
+            target.pv_path=source.pv_path
+            target._raw_simai=source._raw_simai
             target.zip_path=source.zip_path
             target.is_utage=source.is_utage
             target.utage_tag=source.utage_tag
             target.buddy=source.buddy
-            target.jp_is_plate_required=source.jp_is_plate_required
-            target.cn_is_plate_required=source.cn_is_plate_required
             # tg 文件缓存，不影响谱面文件，依旧可用
             target._tg_adx_id_cache=source._tg_adx_id_cache
             target._tg_zip_id_cache=source._tg_zip_id_cache

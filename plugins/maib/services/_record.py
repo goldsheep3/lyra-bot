@@ -40,31 +40,31 @@ def _chunk_dict(data: dict[str, int], size: int) -> Iterator[dict[str, int]]:
 
 def _new_record(record: MaiRecord) -> db.MaiRecord:
     return db.MaiRecord(
-        user_id=record.qq,
+        qq=record.qq,
         shortid=record.shortid,
         difficulty=record.difficulty,
         server=record.server,
         provider=record.provider,
         title=record.title,
         cabinet=record.cabinet,
-        type=record.category,
+        category=record.category,
         achievement=record.achievement,
         dxscore=record.dxscore,
         combo=record.combo,
         sync=record.sync,
         play_at=record.play_at,
         update_at=record.update_at,
-        record_hash=record.record_hash
+        hash=record.record_hash,
     )
 
 def _new_record_dict(record: MaiRecord) -> dict:
     return {
-        "user_id": record.qq,
-        "record_hash": record.record_hash,
+        "qq": record.qq,
+        "hash": record.record_hash,
         "shortid": record.shortid,
         "title": record.title,
         "cabinet": record.cabinet,
-        "type": record.category,
+        "category": record.category,
         "difficulty": record.difficulty,
         "server": record.server,
         "provider": record.provider,
@@ -115,9 +115,9 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
         rows = [_new_record_dict(record) for record in records]
         for start in range(0, len(rows), INSERT_CHUNK_SIZE):
             stmt = native_insert(db.MaiRecord).values(rows[start:start + INSERT_CHUNK_SIZE])
-            await session.execute(stmt.on_conflict_do_nothing(index_elements=["record_hash"]))
+            await session.execute(stmt.on_conflict_do_nothing(index_elements=[db.MaiRecord.hash]))
         backfill_map = {
-            row["record_hash"]: row["shortid"] for row in rows if row["shortid"] is not None
+            row["hash"]: row["shortid"] for row in rows if row["shortid"] is not None
         }
         if backfill_map:
             table = db.MaiRecord.__table__
@@ -125,12 +125,12 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
             for chunk in _chunk_dict(backfill_map, UPDATE_CHUNK_SIZE):
                 shortid_case = case(
                     chunk,
-                    value=db.MaiRecord.record_hash,
+                    value=db.MaiRecord.hash,
                 )
                 await session.execute(
                     update(table)
                     .where(
-                        db.MaiRecord.record_hash.in_(chunk.keys()),
+                        db.MaiRecord.hash.in_(chunk.keys()),
                         db.MaiRecord.shortid.is_(None),
                     )
                     .values(shortid=shortid_case)
@@ -138,7 +138,7 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
     else:
         for record in records:
             stmt = select(db.MaiRecord).where(
-                db.MaiRecord.record_hash == record.record_hash
+                db.MaiRecord.hash == record.record_hash
             )
             existing = (await session.execute(stmt)).scalar_one_or_none()
             if existing is None:

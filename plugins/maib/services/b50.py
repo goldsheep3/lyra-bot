@@ -96,7 +96,7 @@ async def _get_b50_lite(
     version = getattr(db.MaiData, server.version_field)
     stmt = (
         select(db.MaiChart.shortid, db.MaiChart.difficulty, db.MaiChartAch.dxrating_cache)
-        .join(db.MaiChart, db.MaiChartAch.chart_id == db.MaiChart.id)
+        .join_from(db.MaiChartAch, db.MaiChartAch.chart)
         .join(db.MaiData, db.MaiChart.shortid == db.MaiData.shortid)
         .where(*filters, db.MaiData.is_utage.is_(False))
         .order_by(

@@ -59,8 +59,8 @@ def _payload_to_maidata(payload: MaiDataDict) -> db.MaiData:
     p = payload.copy()
     for key in _PAYLOAD_MAIDATA_SKIP:
         p.pop(key, None)
-    img_path = p["zip_path"] + "/bg.png"
-    maidata = db.MaiData(**p, img_path=img_path)
+    cover_path = p["zip_path"] + "/bg.png"
+    maidata = db.MaiData(**p, cover_path=cover_path)
     return maidata
 
 def _payload_to_maicharts(payload: MaiChartDict) -> db.MaiChart:
@@ -103,7 +103,7 @@ async def sync_song_library(songs: Mapping[int, MaiDataDict]) -> None:
                 target = maidata
             else:
                 if existing.zip_path != payload["zip_path"]:
-                    existing.img_path = payload["zip_path"] + "/bg.png"
+                    existing.cover_path = payload["zip_path"] + "/bg.png"
                 for k, v in payload.items():
                     if k in {"shortid", *_PAYLOAD_MAIDATA_SKIP}:
                         continue

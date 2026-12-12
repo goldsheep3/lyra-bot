@@ -6,7 +6,7 @@ import gzip
 import hashlib
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, cast
 
 import orjson
@@ -51,6 +51,7 @@ class LegacyLyraRecord:
     dxscore: int
     combo: int
     sync: int
+    play_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -133,6 +134,7 @@ def normalize_legacy_lyra_record(record: Mapping[str, Any]) -> LegacyLyraRecord:
         dxscore=int(record.get('dxscore', 0)),
         combo=Combos.find_id(str(record.get('combo', '')).lower()) or 0,
         sync=Syncs.find_id(str(record.get('sync', '')).lower()) or 0,
+        play_at=_parse_play_time(record.get('play_time')),
     )
 
 
@@ -150,6 +152,17 @@ def _normalize_record_type(value: Any) -> str:
     if record_type in ('history', 'best'):
         return record_type
     raise ValueError(f'非法记录类型: {value!r}')
+
+
+def _parse_play_time(value: Any) -> datetime | None:
+    if value is None or value == '':
+        return None
+    timestamp = int(value)
+    if timestamp == 0:
+        return None
+    if timestamp < 0:
+        raise ValueError(f'非法游玩时间: {value!r}')
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc)
 
 
 def build_record_hash(
@@ -182,7 +195,9 @@ def build_record_hash(
     return hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
 
 
-def normalize_lyra_record_v3(record: Mapping[str, Any], *, user_id: int) -> LyraRecordV3:
+def normalize_lyra_record_v3(
+    record: Mapping[str, Any], *, user_id: int, submitted_at: datetime | None = None,
+) -> LyraRecordV3:
     title = str(record.get('title', '')).strip()
     if not title:
         raise ValueError('空标题记录')
@@ -191,9 +206,8 @@ def normalize_lyra_record_v3(record: Mapping[str, Any], *, user_id: int) -> Lyra
     if difficulty < 0:
         raise KeyError(f"{title}[{record.get('diff', '?')}]")
 
-    play_timestamp = int(record.get('play_time', 0))
-    if play_timestamp <= 0:
-        raise ValueError(f'非法游玩时间: {record.get("play_time")!r}')
+    play_time = _parse_play_time(record.get('play_time')) or submitted_at or datetime.now(timezone.utc)
+    play_timestamp = int(play_time.timestamp())
 
     cabinet = _normalize_cabinet(record.get('cabinet', 'sd'))
     record_type = _normalize_record_type(record.get('type', 'history'))
@@ -212,7 +226,7 @@ def normalize_lyra_record_v3(record: Mapping[str, Any], *, user_id: int) -> Lyra
         dxscore=int(record.get('dxscore', 0)),
         combo=combo,
         sync=sync,
-        play_time=datetime.fromtimestamp(play_timestamp),
+        play_time=play_time,
         play_timestamp=play_timestamp,
         record_hash=build_record_hash(
             user_id=user_id,
@@ -229,7 +243,9 @@ def normalize_lyra_record_v3(record: Mapping[str, Any], *, user_id: int) -> Lyra
         ),
     )
 
-def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
+def normalize_record(
+    record: Mapping[str, Any], *, qq: int, submitted_at: datetime | None = None,
+) -> MaiRecord:
     title = str(record.get('title', '')).strip()
     if not title:
         raise ValueError('空标题记录')
@@ -238,9 +254,8 @@ def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
     if difficulty < 0:
         raise KeyError(f"{title}[{record.get('diff', '?')}]")
 
-    play_timestamp = int(record.get('play_time', 0))
-    if play_timestamp <= 0:
-        raise ValueError(f'非法游玩时间: {record.get("play_time")!r}')
+    submitted_at = submitted_at or datetime.now(timezone.utc)
+    play_at = _parse_play_time(record.get('play_time')) or submitted_at
 
     cabinet = _normalize_cabinet(record.get('cabinet', 'sd')).upper()
     assert cabinet in ('SD', 'DX')
@@ -263,8 +278,8 @@ def normalize_record(record: Mapping[str, Any], *, qq: int) -> MaiRecord:
         dxscore=int(record.get('dxscore', 0)),
         combo=Combos.find_id(record.get('combo', '')) or 0,
         sync=Syncs.find_id(record.get('sync', '')) or 0,
-        play_at=datetime.fromtimestamp(play_timestamp),
-        update_at=datetime.fromtimestamp(play_timestamp)
+        play_at=play_at,
+        update_at=submitted_at,
     )
 
 
@@ -290,10 +305,11 @@ def build_lyra_records_v3(
     user_id: int,
 ) -> LyraRecordImportResultV3:
     result = LyraRecordImportResultV3()
+    submitted_at = datetime.now(timezone.utc)
 
     for record in file_data:
         try:
-            result.records.append(normalize_lyra_record_v3(record, user_id=user_id))
+            result.records.append(normalize_lyra_record_v3(record, user_id=user_id, submitted_at=submitted_at))
         except KeyError:
             if isinstance(record, Mapping):
                 _append_unique(result.invalid_diff_items, _format_invalid_diff_title(record))
@@ -303,15 +319,18 @@ def build_lyra_records_v3(
 
     return result
 
-def build_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiRecordBox:
+def build_records(
+    file_data: Sequence[Mapping[str, Any]], *, qq: int, submitted_at: datetime | None = None,
+) -> MaiRecordBox:
     records = MaiRecordBox()
+    submitted_at = submitted_at or datetime.now(timezone.utc)
     for raw_record in file_data:
         if not isinstance(raw_record, Mapping):
             records.parse_failed(f"[unexpected type]{raw_record:16}")
             continue
         title = str(raw_record.get('title', '')).strip() or 'Unknown'
         try:
-            record = normalize_record(raw_record, qq=qq)
+            record = normalize_record(raw_record, qq=qq, submitted_at=submitted_at)
             records.add(record)
         except KeyError:
             diff = raw_record.get('diff', '?')
@@ -366,6 +385,7 @@ async def build_legacy_lyra_ach_list(
                     dxscore=parsed.dxscore,
                     combo=parsed.combo,
                     sync=parsed.sync,
+                    play_at=parsed.play_at,
                 )
             )
 
@@ -395,7 +415,8 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         dxscore=record.get("dxScore", 0),
         combo=Combos.find_id(record.get("fc", "").lower()) or 0,
         sync=Syncs.find_id(record.get("fs", "").lower()) or 0,
-        update_at=datetime.now()
+        update_at=datetime.now(timezone.utc),
+        play_at=_parse_play_time(record.get('play_time')),
     )
 
 def parse_sy_player_record(maidata: MaiData, records: list, server: Server = Server.CN) -> MaiData:

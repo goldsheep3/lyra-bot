@@ -117,7 +117,7 @@ async def exchange_pairing_code2(
     pairing.device_id = normalized_device_id
     pairing.device_name = normalized_device_name
     pairing.token_created_at = now
-    pairing.token_last_used_at = now
+    pairing.token_used_at = now
     pairing.token_revoked = False
 
     return pairing.qq, plain_token
@@ -141,7 +141,7 @@ async def authenticate_access_token2(
     if token is None or token.token_revoked:
         raise AccessTokenError("invalid_token")
 
-    token.token_last_used_at = datetime.now(timezone.utc)
+    token.token_used_at = datetime.now(timezone.utc)
     return token.qq
 
 class PairingHash(TypedDict):
@@ -197,7 +197,7 @@ async def create_pairing_code(*, qq: int, expire_seconds: int = 300) -> PairingC
         row.pairing_used_at = None
         row.token = _hash_text(f"pending:{pairing_hash['secret']}")
         row.token_created_at = now
-        row.token_last_used_at = now
+        row.token_used_at = now
         row.token_revoked = True
         row.device_id = ""
         row.device_name = ""

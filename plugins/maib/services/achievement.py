@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from ..utils.models import MaiChartAch, MaiRecord, Server, ChartID, AchKey
 from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
 from ..utils.sync import build_records
-from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
+from ..utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ._refresh import _refresh_user_charts_dxrating
 from ._record import _persist_records, update_records
+from .user import _get_maiuser
 from . import _models as db
 
 from sqlalchemy import select, func, tuple_
@@ -79,14 +80,8 @@ async def _load_existing_ach_map(
         for ach in rows
     }
 
-def _new_ach(ach: MaiChartAch, *, chart_id: int) -> db.MaiChartAch:
-    default_datetime = DEFAULT_DATETIME
-    if ach.update_at.utcoffset() is None:
-        default_datetime = default_datetime.replace(tzinfo=None)
-    if ach.update_at <= default_datetime:
-        ach.update_at = datetime.now(timezone.utc)
+def _new_ach(ach: MaiChartAch) -> db.MaiChartAch:
     return db.MaiChartAch(
-        chart_id=chart_id,  # TODO 未来改为 (shortid, difficulty) 作为 PK，弃用独立数字 chart_id
         shortid=ach.shortid,
         difficulty=ach.difficulty,
         qq=ach.user_id,
@@ -106,7 +101,8 @@ async def _update_achievements(
     qq: int,
     achs: Sequence[MaiChartAch],
     session: AsyncSession,
-    snapshot_at: datetime | None = None,
+    submitted_at: datetime,
+    save_snapshots: bool = False,
 ) -> MaiChartAchDiffReport:
     report = MaiChartAchDiffReport(server=server)
     provider = provider or DEFAULT_PROVIDER.get(server, UNKNOWN_PROVIDER)
@@ -123,6 +119,7 @@ async def _update_achievements(
     snapshots: list[MaiRecord] = []
 
     for ach in achs:
+        ach.update_at = submitted_at
         chartid, achkey = ach.chartid, ach.achkey
         chart = chart_map.get(chartid)
         if chart is None:
@@ -135,7 +132,7 @@ async def _update_achievements(
         db_existing_ach = existing_map.get(achkey)
         if db_existing_ach is None:
             # 谱面成绩新增
-            persisted_ach = _new_ach(ach, chart_id=chart.id)
+            persisted_ach = _new_ach(ach)
             session.add(persisted_ach)
             # TODO Diff 也缺 provider，我真服啦
             report.new_song.append(MaiChartAchDiff(
@@ -162,14 +159,15 @@ async def _update_achievements(
                 new_ach=db_existing_ach.to_utils(),
                 old_ach=old_ach
             ))
-        if snapshot_at is not None:
+        if save_snapshots:
             snapshots.append(MaiRecord.from_ach(
                 persisted_ach.to_utils(dxscore_max=chart.dxscore_max),
                 title=chart.maidata.title,
                 cabinet=chart.maidata.cabinet,
                 qq=qq,
                 category="best",
-                play_at=snapshot_at,
+                play_at=ach.play_at,
+                submitted_at=submitted_at,
             ))
         affected_chartids.add(chartid)
     await session.flush()
@@ -187,38 +185,26 @@ async def _update_achievements(
 
 # ---
 
-async def _get_last_diving_fish_hash(*, qq: int, session: AsyncSession) -> Optional[str]:
-    stmt = (
-        select(db.MaiUser._diving_fish_records_hash_cache)
-        .where(db.MaiUser.qq == qq)
-    )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
 
-async def _set_last_diving_fish_hash(*, qq: int, hash: str, session: AsyncSession) -> None:
-    stmt = (
-        select(db.MaiUser)
-        .where(db.MaiUser.qq == qq)
-    )
-    result = await session.execute(stmt)
-    user = result.scalar_one_or_none()
+async def _set_last_diving_fish_hash(*, qq: int, hash: str, checked_at: datetime, session: AsyncSession) -> None:
+    user = await _get_maiuser(qq=qq, session=session)
     if user is None:
-        user = db.MaiUser(qq=qq, _diving_fish_records_hash_cache=hash)
-    else:
-        user._diving_fish_records_hash_cache = hash
-    session.add(user)
+        user = db.MaiUser(qq=qq)
+        session.add(user)
+    user._diving_fish_records_hash = hash
+    user.diving_check_at = checked_at
 
 
-async def is_diving_fish_source_current(*, qq: int, hash: str) -> bool:
-    """检查 DivingFish 数据源是否为最新。
-
-    Args:
-        qq: 用户 QQ 号。
-        hash: 本次获取到的 DivingFish 数据哈希。
-    """
+async def check_diving_fish(*, qq: int, hash: str) -> bool:
+    """确认水鱼数据未变时刷新检查时间。"""
     async with get_session() as session:
-        old_hash = await _get_last_diving_fish_hash(qq=qq, session=session)
-        return old_hash == hash
+        maiuser = await _get_maiuser(qq=qq, session=session)
+        if maiuser is None or maiuser._diving_fish_records_hash != hash:
+            return False
+
+        maiuser.diving_check_at = datetime.now(timezone.utc)
+        await session.commit()
+    return True
 
 
 async def update_achievements(*, achs: Sequence[MaiChartAch], 
@@ -233,6 +219,7 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
         qq: 成绩所属用户的 QQ 号。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
+    submitted_at = datetime.now(timezone.utc)
     async with get_session() as session:
         report = await _update_achievements(
             server=server,
@@ -240,10 +227,11 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             qq=qq,
             achs=achs,
             session=session,
-            snapshot_at=datetime.now(timezone.utc),
+            submitted_at=submitted_at,
+            save_snapshots=True,
         )
         if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None:
-            await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, session=session)
+            await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, checked_at=submitted_at, session=session)
         await session.commit()
 
     return report
@@ -268,10 +256,9 @@ async def _get_achs_from_records(
             func.max(db.MaiRecord.dxscore).label("max_dxscore"),
             func.max(db.MaiRecord.combo).label("max_combo"),
             func.max(db.MaiRecord.sync).label("max_sync"),
-            func.max(db.MaiRecord.play_at).label("last_play_at"),
         )
         .where(
-            db.MaiRecord.user_id == qq,
+            db.MaiRecord.qq == qq,
             tuple_(db.MaiRecord.shortid, db.MaiRecord.difficulty).in_(chartids),
             db.MaiRecord.server == server,
             db.MaiRecord.provider == provider,
@@ -292,7 +279,6 @@ async def _get_achs_from_records(
             dxscore=row.max_dxscore,
             combo=row.max_combo,
             sync=row.max_sync,
-            update_at=row.last_play_at or datetime.now(timezone.utc),
         )
         achs.append(ach)
     return achs
@@ -303,7 +289,8 @@ async def _update_achievements_from_records(
     server: Server,
     provider: str,
     qq: int,
-    session: AsyncSession
+    session: AsyncSession,
+    submitted_at: datetime,
 ) -> MaiChartAchDiffReport:
     report = MaiChartAchDiffReport(server=server)
     if not chartids:
@@ -321,10 +308,12 @@ async def _update_achievements_from_records(
         qq=qq,
         achs=achs,
         session=session,
+        submitted_at=submitted_at,
     )
 
 async def ingest_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiChartAchDiffReport:
-    records = build_records(file_data, qq=qq)
+    submitted_at = datetime.now(timezone.utc)
+    records = build_records(file_data, qq=qq, submitted_at=submitted_at)
     async with get_session() as session:
         result = await update_records(records=records.records, qq=qq, session=session)
         report = await _update_achievements_from_records(
@@ -332,7 +321,8 @@ async def ingest_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> 
             server=Server.JP,
             provider=DEFAULT_PROVIDER[Server.JP],
             qq=qq,
-            session=session
+            session=session,
+            submitted_at=submitted_at,
         )
         await session.commit()
     for title, difficulty in records.invalid_diff_title_diffstr_tuples:

@@ -78,6 +78,7 @@ class MaiChartAch:
     combo: int = 0
     sync: int = 0
     update_at: datetime = DEFAULT_DATETIME
+    play_at: datetime | None = None
 
     @property
     def chartid(self) -> ChartID:
@@ -135,6 +136,8 @@ class MaiChartAch:
         self.combo = max(self.combo, other.combo)
         self.sync = max(self.sync, other.sync)
         self.update_at = datetime.now()
+        if other.play_at is not None:
+            self.play_at = other.play_at
 
     def __add__(self, other: MaiChartAch) -> MaiChartAch:
         """合并两个 MaiChartAch 对象，返回新的对象"""
@@ -171,7 +174,8 @@ class MaiChartAch:
             dxscore_max=self.dxscore_max,
             combo=self.combo,
             sync=self.sync,
-            update_at=self.update_at
+            update_at=self.update_at,
+            play_at=self.play_at,
         )
 
 
@@ -181,7 +185,6 @@ class MaiChart:
     shortid: int
     difficulty: int
     lv_jp: float
-    _id: Optional[int] = None
     lv_cn: Optional[float] = None
     lv_fit: Optional[float] = None
     designer: str = ""
@@ -602,7 +605,9 @@ class MaiRecord:
         category: Literal["history", "best"],
         *,
         play_at: datetime | None = None,
+        submitted_at: datetime | None = None,
     ) -> MaiRecord:
+        submitted_at = submitted_at or datetime.now(timezone.utc)
         return MaiRecord(
             record_id=None,
             title=title,
@@ -617,8 +622,8 @@ class MaiRecord:
             dxscore=ach.dxscore,
             combo=ach.combo,
             sync=ach.sync,
-            play_at=play_at if play_at is not None else ach.update_at,
-            update_at=ach.update_at
+            play_at=play_at or ach.play_at or submitted_at,
+            update_at=submitted_at,
         )
 
     def hash(self) -> str:

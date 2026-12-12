@@ -48,7 +48,7 @@ def _serialize_song(song: utils.MaiData) -> dict[str, Any]:
         "aliases": [alias.alias for alias in song.aliases],
         "charts": [
             {
-                "id": chart._id,
+                "chart_id": {"shortid": chart.shortid, "difficulty": chart.difficulty},
                 "difficulty": chart.difficulty,
                 "lv_jp": chart.lv_jp,
                 "lv_cn": chart.lv_cn,
@@ -71,7 +71,7 @@ server = MCPServer(
 
 
 @server.tool(
-    description="按曲名或别名搜索 maimai DX 曲目。smart 会先精确匹配，再模糊匹配。",
+    description="按曲名或别名搜索 maimai DX 曲目。smart 会先精确匹配，再模糊匹配。谱面由 shortid 和 difficulty 标识。",
 )
 async def search_song(
     keyword: str,
@@ -81,7 +81,7 @@ async def search_song(
     return [_serialize_song(song) for song in songs]
 
 
-@server.tool(description="通过 maib shortid 获取一首 maimai DX 曲目的完整资料和所有谱面。")
+@server.tool(description="通过 maib shortid 获取一首 maimai DX 曲目的完整资料和所有谱面。谱面由 shortid 和 difficulty 标识。")
 async def get_song(shortid: int) -> dict[str, Any] | None:
     song = await services.catalog.get_maidata(shortid)
     return _serialize_song(song) if song is not None else None
@@ -91,7 +91,7 @@ async def get_song(shortid: int) -> dict[str, Any] | None:
     description=(
         "执行一条只读 SELECT。仅可查询 MaiData 与 MaiChart（或实际表名 "
         "maib_maidatas、maib_maicharts），支持 CTE、子查询与集合运算，"
-        "但不支持任何写入、定义或事务控制语句。"
+        "但不支持任何写入、定义或事务控制语句。MaiChart 的主键为 (shortid, difficulty)。"
         "未显式指定 LIMIT 时自动追加 LIMIT 50；显式 LIMIT 最大为 200。"
     ),
 )

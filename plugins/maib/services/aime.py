@@ -64,8 +64,8 @@ async def link(access: str, *, qq: int) -> None:
 
     async with get_session() as session:
         aime = await session.get(db.Maime, access_code)
-        if aime is not None and aime.user_id is not None:
-            if aime.user_id == qq:
+        if aime is not None and aime.qq is not None:
+            if aime.qq == qq:
                 raise AimeAlreadyLinkedSelfError
             raise AimeAlreadyLinkedError
 
@@ -79,22 +79,22 @@ async def link(access: str, *, qq: int) -> None:
             session.add(db.Maime(
                 access=access_code,
                 access4=access_code[-4:],
-                user_id=qq,
+                qq=qq,
                 create_at=now))
         else:
             result = await session.execute(
                 update(db.Maime)
                 .where(
                     db.Maime.access == access_code,
-                    db.Maime.user_id.is_(None)
+                    db.Maime.qq.is_(None)
                 )
-                .values(user_id=qq, create_at=now)
+                .values(qq=qq, create_at=now)
                 .returning(db.Maime.access)
             )
             if result.scalar_one_or_none() is None:
                 await session.rollback()
                 if aime := await session.get(db.Maime, access_code):
-                    if aime.user_id == qq:
+                    if aime.qq == qq:
                         raise AimeAlreadyLinkedSelfError
                     raise AimeAlreadyLinkedError
                 raise AimeError
@@ -103,7 +103,7 @@ async def link(access: str, *, qq: int) -> None:
         except IntegrityError:
             await session.rollback()
             if aime := await session.get(db.Maime, access_code):
-                if aime.user_id == qq:
+                if aime.qq == qq:
                     raise AimeAlreadyLinkedSelfError
                 raise AimeAlreadyLinkedError
             raise AimeError
@@ -123,18 +123,18 @@ async def unlink(access: str, *, qq: int) -> None:
         aime = await session.get(db.Maime, access_code)
         if aime is None:
             raise AimeNotFoundError
-        if aime.user_id is None:
+        if aime.qq is None:
             raise AimeNotLinkedError
-        if aime.user_id != qq:
+        if aime.qq != qq:
             raise AimeNotOwnerError
 
         result = await session.execute(
             update(db.Maime)
             .where(
                 db.Maime.access == access_code,
-                db.Maime.user_id == qq
+                db.Maime.qq == qq
             )
-            .values(user_id=None)
+            .values(qq=None)
             .returning(db.Maime.access)
         )
         if result.scalar_one_or_none() is None:
@@ -157,15 +157,15 @@ async def find(access: str) -> Optional[AimeFoundInfo]:
 
     async with get_session() as session:
         aime = await session.get(db.Maime, access_code)
-        if aime is None or aime.user_id is None:
+        if aime is None or aime.qq is None:
             return None
-        qq = aime.user_id
+        qq = aime.qq
         user = await _get_maiuser(qq=qq, session=session)
         # TODO
         hint = getattr(user, 'hint', None) or _DEFAULT_HINT.format(qq=qq)
         return AimeFoundInfo(
             access=aime.access,
-            qq=aime.user_id,
+            qq=aime.qq,
             hint=hint
         )
 
@@ -182,7 +182,7 @@ async def find_by_access4(access4: str) -> AimeFoundInfo:
     async with get_session() as session:
         stmt = (
             select(db.Maime)
-            .where(db.Maime.access4 == access4, db.Maime.user_id.is_not(None))
+            .where(db.Maime.access4 == access4, db.Maime.qq.is_not(None))
             .limit(2)
         )
         result = await session.execute(stmt)
@@ -193,14 +193,14 @@ async def find_by_access4(access4: str) -> AimeFoundInfo:
             raise AimeMultipleFoundError
         else:
             aime = aimes[0]
-            assert aime.user_id is not None
-            qq = aime.user_id
+            assert aime.qq is not None
+            qq = aime.qq
             user = await _get_maiuser(qq=qq, session=session)
             # TODO
             hint = getattr(user, 'hint', None) or _DEFAULT_HINT.format(qq=qq)
             return AimeFoundInfo(
                 access=aime.access,
-                qq=aime.user_id,
+                qq=aime.qq,
                 hint=hint
             )
 
@@ -215,7 +215,7 @@ async def list_for_user(*, qq: int) -> list[AimeInfo]:
         rows = (
             await session.execute(
                 select(db.Maime.access, db.Maime.create_at)
-                .where(db.Maime.user_id == qq)
+                .where(db.Maime.qq == qq)
                 .order_by(db.Maime.create_at, db.Maime.access)
             )
         ).all()
