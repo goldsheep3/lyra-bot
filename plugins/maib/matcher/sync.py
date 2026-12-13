@@ -1,4 +1,5 @@
 import hashlib
+import time
 from pathlib import Path
 from typing import Optional, Any, cast
 from datetime import datetime, timedelta, timezone
@@ -108,24 +109,36 @@ async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
 # --- CN 更新线路---
 
 async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
+    # _t_all = time.perf_counter()
     # 获取水鱼数据
     data = await network.DivingFish.dev_player_records(qq=qq)
+    # logger.info(f"[PERF] dev_player_records qq={qq}: {time.perf_counter()-_t_all:.3f}s")
     records = data.get('records') if isinstance(data, dict) else None
     if not isinstance(records, list):
         return MaiChartAchDiffReport(server=Server.CN)
 
     # records 稳定哈希一致时，直接短路跳过上传流程
+    # _t0 = time.perf_counter()
     sy_hash = await _build_sy_records_hash(records)
-    if await services.achievement.check_diving_fish(qq=qq, hash=sy_hash):
+    # logger.info(f"[PERF] _build_sy_records_hash n={len(records)}: {time.perf_counter()-_t0:.3f}s")
+    # _t0 = time.perf_counter()
+    _hit = await services.achievement.check_diving_fish(qq=qq, hash=sy_hash)
+    # logger.info(f"[PERF] check_diving_fish hit={_hit}: {time.perf_counter()-_t0:.3f}s")
+    if _hit:
+        # logger.info(f"[PERF] get_sy_and_upload TOTAL(skip): {time.perf_counter()-_t_all:.3f}s")
         return MaiChartAchDiffReport(server=Server.CN)
 
-    return await services.achievement.update_achievements(
+    # _t0 = time.perf_counter()
+    _res = await services.achievement.update_achievements(
         achs=utils.sync.get_sy_records(records),
         server=Server.CN,
         provider="diving-fish",
         qq=qq,
         diving_fish_hash=sy_hash
     )
+    # logger.info(f"[PERF] update_achievements(incl get_sy_records): {time.perf_counter()-_t0:.3f}s")
+    # logger.info(f"[PERF] get_sy_and_upload TOTAL: {time.perf_counter()-_t_all:.3f}s")
+    return _res
 
 
 
@@ -142,6 +155,7 @@ async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> MaiCha
 @sytb.handle()
 async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
     """处理命令: sytb (水鱼同步)"""
+    # _t_all = time.perf_counter()
     user_id = int(event.get_user_id())
     maiuser = await get_or_create_maiuser(event, target_id=user_id)
     if maiuser.qq is None:
@@ -150,13 +164,16 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
 
     # 更新水鱼数据并生成差异报告
     report = await get_sy_and_upload(maiuser.qq)
+    # logger.info(f"[PERF] sytb get_sy_and_upload: {time.perf_counter()-_t_all:.3f}s changes={report.has_changes}")
     payload: list = [
         ("at", (maiuser.username, user_id)),
     ]
 
     if report.has_changes:
         await matcher.send(await reply("sync.sy.syncing"))
+        # _t0 = time.perf_counter()
         summary_text, diff_img = build_diff_report(report)
+        # logger.info(f"[PERF] build_diff_report: {time.perf_counter()-_t0:.3f}s")
         
         payload.append(("text", f"{summary_text}\n"))
         if diff_img:
@@ -165,6 +182,7 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
         payload.append(("text", await reply("sync.sy.no_update")))
 
     await build_msg(matcher, event, payload, tag='finish')
+    # logger.info(f"[PERF] sytb_handled TOTAL: {time.perf_counter()-_t_all:.3f}s")
 
 
 @get_sync_code.handle()

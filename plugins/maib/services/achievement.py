@@ -1,3 +1,4 @@
+import time
 from typing import Optional, Sequence, Mapping, Any
 from datetime import datetime, timezone
 
@@ -12,8 +13,9 @@ from . import _models as db
 
 from sqlalchemy import select, func, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, noload, load_only
 from nonebot_plugin_datastore import create_session as get_session
+from nonebot import logger
 
 
 def _deduplicate_achs(
@@ -47,7 +49,21 @@ async def _load_chart_map(
 ) -> dict[ChartID, db.MaiChart]:
     statement = (
         select(db.MaiChart)
-        .options(selectinload(db.MaiChart.maidata))
+        .options(
+            load_only(
+                db.MaiChart.shortid, db.MaiChart.difficulty,
+                db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                db.MaiChart.note_count_tap, db.MaiChart.note_count_hold,
+                db.MaiChart.note_count_slide, db.MaiChart.note_count_touch,
+                db.MaiChart.note_count_break,
+                raiseload=True,
+            ),
+            selectinload(db.MaiChart.maidata).options(
+                noload(db.MaiData.charts),
+                noload(db.MaiData.aliases),
+            ),
+            noload(db.MaiChart.achs),
+        )
         .where(db.MaiChart.shortid.in_(shortids))
     )
     charts = (await session.execute(statement)).scalars().all()
@@ -66,7 +82,19 @@ async def _load_existing_ach_map(
 ) -> dict[AchKey, db.MaiChartAch]:
     statement = (
         select(db.MaiChartAch)
-        .options(selectinload(db.MaiChartAch.chart))
+        .options(
+            selectinload(db.MaiChartAch.chart).options(
+                load_only(
+                    db.MaiChart.shortid, db.MaiChart.difficulty,
+                    db.MaiChart.note_count_tap, db.MaiChart.note_count_hold,
+                    db.MaiChart.note_count_slide, db.MaiChart.note_count_touch,
+                    db.MaiChart.note_count_break,
+                    raiseload=True,
+                ),
+                noload(db.MaiChart.achs),
+                noload(db.MaiChart.maidata),
+            ),
+        )
         .where(
             db.MaiChartAch.shortid.in_(shortids),
             db.MaiChartAch.qq == qq,
@@ -104,20 +132,28 @@ async def _update_achievements(
     submitted_at: datetime,
     save_snapshots: bool = False,
 ) -> MaiChartAchDiffReport:
+    # _t_all = time.perf_counter()
     report = MaiChartAchDiffReport(server=server)
     provider = provider or DEFAULT_PROVIDER.get(server, UNKNOWN_PROVIDER)
+    # _t0 = time.perf_counter()
     achs = _deduplicate_achs(achs, qq=qq, server=server, provider=provider)
+    # logger.info(f"[PERF]   _deduplicate_achs n={len(achs)}: {time.perf_counter()-_t0:.3f}s")
     if not achs:
         return report
 
     shortids = [ach.shortid for ach in achs]
+    # _t0 = time.perf_counter()
     chart_map = await _load_chart_map(shortids=shortids, session=session)
+    # logger.info(f"[PERF]   _load_chart_map ids={len(shortids)} charts={len(chart_map)}: {time.perf_counter()-_t0:.3f}s")
+    # _t0 = time.perf_counter()
     existing_map = await _load_existing_ach_map(
         server=server, provider=provider, qq=qq, shortids=shortids, session=session
     )
+    # logger.info(f"[PERF]   _load_existing_ach_map rows={len(existing_map)}: {time.perf_counter()-_t0:.3f}s")
     affected_chartids: set[ChartID] = set()
     snapshots: list[MaiRecord] = []
 
+    # _t0 = time.perf_counter()
     for ach in achs:
         ach.update_at = submitted_at
         chartid, achkey = ach.chartid, ach.achkey
@@ -170,16 +206,24 @@ async def _update_achievements(
                 submitted_at=submitted_at,
             ))
         affected_chartids.add(chartid)
+    # logger.info(f"[PERF]   loop {len(achs)}: {time.perf_counter()-_t0:.3f}s new={len(report.new_song)} upd={len(report.updated_song)} noop={report.no_update_song_count}")
+    # _t0 = time.perf_counter()
     await session.flush()
+    # logger.info(f"[PERF]   session.flush(ach): {time.perf_counter()-_t0:.3f}s")
+    # _t0 = time.perf_counter()
     await _persist_records(snapshots, session=session)
+    # logger.info(f"[PERF]   _persist_records(snapshots n={len(snapshots)}): {time.perf_counter()-_t0:.3f}s")
 
     # 受影响成绩和个人缓存更新
+    # _t0 = time.perf_counter()
     await _refresh_user_charts_dxrating(
         qq=qq,
         server=server,
         chartids=affected_chartids,
         session=session
     )
+    # logger.info(f"[PERF]   _refresh_user_charts_dxrating: {time.perf_counter()-_t0:.3f}s")
+    # logger.info(f"[PERF]   _update_achievements TOTAL: {time.perf_counter()-_t_all:.3f}s")
     return report
 
 
@@ -219,8 +263,10 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
         qq: 成绩所属用户的 QQ 号。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
+    # _t_all = time.perf_counter()
     submitted_at = datetime.now(timezone.utc)
     async with get_session() as session:
+        # _t0 = time.perf_counter()
         report = await _update_achievements(
             server=server,
             provider=provider,
@@ -230,10 +276,14 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             submitted_at=submitted_at,
             save_snapshots=True,
         )
+        # logger.info(f"[PERF] update_achievements _update_achievements: {time.perf_counter()-_t0:.3f}s")
         if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None:
             await _set_last_diving_fish_hash(qq=qq, hash=diving_fish_hash, checked_at=submitted_at, session=session)
+        # _t0 = time.perf_counter()
         await session.commit()
+        # logger.info(f"[PERF] update_achievements commit: {time.perf_counter()-_t0:.3f}s")
 
+    # logger.info(f"[PERF] update_achievements TOTAL: {time.perf_counter()-_t_all:.3f}s")
     return report
 
 async def _get_achs_from_records(

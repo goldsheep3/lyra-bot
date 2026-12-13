@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Sequence
 
 from sqlalchemy import false, select, func, tuple_, update, Table
@@ -15,6 +16,7 @@ from ..utils.constants import DEFAULT_PROVIDER, DEFAULT_DATETIME
 from ..utils.enums import Server, B50SpecialTag
 from ..utils.map import Versions
 from . import _models as db
+from nonebot import logger
 
 
 async def _lock_b50_cache_user(
@@ -105,11 +107,15 @@ async def _get_b50_lite(
             db.MaiChartAch.id,
         )
     )
+    # _t0 = time.perf_counter()
     b35 = (await session.execute(stmt.where(version < cut_version).limit(35))).tuples().all()
+    # _t1 = time.perf_counter()
     b15 = (await session.execute(stmt.where(version >= cut_version).limit(15))).tuples().all()
+    # _t2 = time.perf_counter()
     b35_stats = _rating_stats(b35)
     b15_stats = _rating_stats(b15)
     update_at = await session.scalar(select(func.max(db.MaiChartAch.update_at)).where(*filters))
+    # logger.info(f"[PERF]         b50 b35={len(b35)}:{_t1-_t0:.3f}s b15={len(b15)}:{_t2-_t1:.3f}s max_update_at:{time.perf_counter()-_t2:.3f}s")
     if update_at is None:
         update_at = DEFAULT_DATETIME
     return LMaiB50LiteData(

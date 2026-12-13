@@ -1,3 +1,4 @@
+import time
 from typing import Optional, Collection
 
 from ..utils.models import Server, ChartID
@@ -5,11 +6,12 @@ from ..utils.map import Versions
 from .. import utils
 
 from sqlalchemy import select, tuple_
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, noload, load_only
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import _models as db
 from . import b50
+from nonebot import logger
 
 
 def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:
@@ -37,8 +39,11 @@ async def _refresh_single_user_dxrating_cache(
     server: Server,
     session: AsyncSession,
 ) -> None:
+    # _t0 = time.perf_counter()
     user = await b50._lock_b50_cache_user(qq=qq, server=server, session=session, create_if_empty=True)
+    # logger.info(f"[PERF]       lock_b50_cache_user: {time.perf_counter()-_t0:.3f}s")
     assert user is not None
+    # _t0 = time.perf_counter()
     data = await b50._get_b50_lite(
         qq=qq,
         server=server,
@@ -47,6 +52,7 @@ async def _refresh_single_user_dxrating_cache(
         cut_version=None,
         session=session,
     )
+    # logger.info(f"[PERF]       _get_b50_lite: {time.perf_counter()-_t0:.3f}s")
     b50._write_b50_cache(user, data)
 
 
@@ -75,7 +81,17 @@ async def _refresh_metadata(
         current_version = Versions.latest(server)
         stmt = (
             select(db.MaiChartAch)
-            .options(selectinload(db.MaiChartAch.chart))
+            .options(
+                selectinload(db.MaiChartAch.chart).options(
+                    load_only(
+                        db.MaiChart.shortid, db.MaiChart.difficulty,
+                        db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                        raiseload=True,
+                    ),
+                    noload(db.MaiChart.achs),
+                    noload(db.MaiChart.maidata),
+                ),
+            )
             .where(
                 db.MaiChartAch.server == server,
                 tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(list(chartids)),
@@ -128,23 +144,41 @@ async def _refresh_user_charts_dxrating(
     current_version = Versions.latest(server)
     stmt = (
         select(db.MaiChartAch)
-        .options(selectinload(db.MaiChartAch.chart))
+        .options(
+            selectinload(db.MaiChartAch.chart).options(
+                load_only(
+                    db.MaiChart.shortid, db.MaiChart.difficulty,
+                    db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                    raiseload=True,
+                ),
+                noload(db.MaiChart.achs),
+                noload(db.MaiChart.maidata),
+            ),
+        )
         .where(
             db.MaiChartAch.server == server,
             db.MaiChartAch.qq == qq,
             tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(chartids),
         )
     )
+    # _t0 = time.perf_counter()
     mca_list = (await session.execute(stmt)).scalars().all()
+    # logger.info(f"[PERF]     refresh query rows={len(mca_list)}: {time.perf_counter()-_t0:.3f}s")
 
+    # _t0 = time.perf_counter()
     for mca in mca_list:
         mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
+    # logger.info(f"[PERF]     refresh calc: {time.perf_counter()-_t0:.3f}s")
 
+    # _t0 = time.perf_counter()
     if mca_list:
         await session.flush()
+    # logger.info(f"[PERF]     refresh flush: {time.perf_counter()-_t0:.3f}s")
 
+    # _t0 = time.perf_counter()
     await _refresh_single_user_dxrating_cache(
         qq=qq,
         server=server,
         session=session,
     )
+    # logger.info(f"[PERF]     refresh b50 cache: {time.perf_counter()-_t0:.3f}s")
