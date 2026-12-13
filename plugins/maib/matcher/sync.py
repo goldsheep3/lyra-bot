@@ -20,7 +20,7 @@ from nonebot.adapters.telegram.event import PrivateMessageEvent as TGPrivateMess
 from .. import config, utils, services, image_gen, network
 from ..utils.models import Server
 from ..utils.report import MaiChartAchDiffReport, build_diff_report
-from ..utils.sync import build_legacy_lyra_ach_list, build_lyra_records_v3, parse_lyra_maisync_data
+from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
 from . import Reply, reply, rule_is_private
 from .message import build_msg
 from .context import get_or_create_maiuser

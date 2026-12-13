@@ -17,7 +17,7 @@ try:
     from .mcp import create_mcp_app
 except ImportError:  # 未安装 mcp 依赖时不影响 maib 其余 Web API
     create_mcp_app = None  # type: ignore[assignment]
-from ..utils.sync import build_lyra_records_v3, parse_lyra_maisync_data
+from ..utils.sync import parse_lyra_maisync_data
 
 
 router = APIRouter(tags=["maib-sync"])
