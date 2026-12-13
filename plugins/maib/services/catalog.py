@@ -30,8 +30,8 @@ def _song_to_utils(
 
     normalized = keyword.lower()
     for alias in maidata.aliases:
-        if normalized in alias.alias.lower():
-            maidata._matched_alias = alias.alias
+        if normalized in alias.name.lower():
+            maidata._matched_alias = alias.name
             break
     return maidata
 

@@ -22,7 +22,7 @@ from ..tools import image_grid_board
 
 @dataclass
 class _Alias:
-    alias: str
+    name: str
     width: float
     line: int = 0
     x: float = 0
@@ -40,7 +40,7 @@ class MaiChartInfoBoard:
         size = 4
         font = FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(size))
     
-        alias_list = [_Alias(alias=alias, width=ms.rev(round(font.getlength(alias)))) for alias in aliases]
+        alias_list = [_Alias(name=alias, width=ms.rev(round(font.getlength(alias)))) for alias in aliases]
         line: int = 0
         x: float = width  # 保证第一个别名换行
         space_width = 2.5
@@ -57,7 +57,7 @@ class MaiChartInfoBoard:
         drawer = Drawer(img, ms=ms)
         drawer.text(0, 0, text="这首歌的别名包括：", tds=TextDrawStyle(fill=WHITE, anchor="la", font=font))
         for alias in alias_list:
-            alias_text = alias.alias
+            alias_text = alias.name
             if alias_text == light_alias:
                 drawer.text(x=alias.x, y=alias.line * size * 1.5, text=alias_text,
                             tds=TextDrawStyle(fill="#FFFF00", anchor="la", font=font))
@@ -83,7 +83,7 @@ class MaiChartInfoBoard:
         cap_width = half_size - margin
         cap_height = image_size*3.4/54 * 1.1
         alias_top = 36
-        alias_img = cls._alias_badge(aliases=[alias.alias for alias in maidata.aliases], light_alias=light_alias,
+        alias_img = cls._alias_badge(aliases=[alias.name for alias in maidata.aliases], light_alias=light_alias,
                                      ms=ms, width=width - image_size - image_outline_width * 2 - margin)
         
         height = max(
@@ -138,7 +138,7 @@ class MaiChartInfoBoard:
                 fill=genre_style.fill, anchor='ma', font=FontManager.font(FontCode.NotoSansSC_Bold, size=ms.x(4)),
                 shadow=genre_style.shadow, shadow_width=1.2
             ))
-        drawer.text(dx, 27, text=f"谱面来源 / Chart:  {maidata.converter}", tds=TextDrawStyle(
+        drawer.text(dx, 27, text=f"谱面来源 / Chart:  {maidata.provider}", tds=TextDrawStyle(
             fill=WHITE, anchor='la', font=FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(4))
         ))
         

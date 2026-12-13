@@ -33,7 +33,7 @@ maime_list = on_regex(
 async def _resolve_qq(event: Event, matcher: Matcher) -> int:
     """在 AID 迁移前沿用现有的跨平台 QQ 解析。"""
     maiuser = await get_or_create_maiuser(event)
-    return maiuser.user_id
+    return maiuser.qq
 
 
 @maime_link.handle()

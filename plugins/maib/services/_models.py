@@ -87,10 +87,12 @@ class MaiAlias(Model):
 
     def to_utils(self) -> utils.MaiAlias:
         return utils.MaiAlias(
+            id=self.id,
             shortid=self.shortid,
-            alias=self.name,
+            name=self.name,
             create_at=self.create_at,
-            create_qq=self.create_qq if self.create_qq is not None else -1,
+            create_qq=self.create_qq,
+            create_by=self.create_by,
         )
 
 
@@ -120,7 +122,7 @@ class MaiChartAch(Model):
     provider:         M[str] = col(String(16), default="unknown",
                                    comment="所属提供源 (水鱼/落雪/同步脚本/...)")
     # user: M[int] = col(Integer)
-    qq:               M[int] = col(BigInteger, nullable=True,
+    qq:          M[int|None] = col(BigInteger, nullable=True,
                                    comment="用户 QQ")  # [Deprecated] 被 AID 替代
     achievement:      M[int] = col(Integer, default=0,
                                    comment="达成率 (MAX=1,010,000)")
@@ -144,21 +146,23 @@ class MaiChartAch(Model):
         if dxscore_max is None:
             dxscore_max = self.chart.dxscore_max if self.chart is not None else 0
         return utils.MaiChartAch(
+            id=self.id,
             shortid=self.shortid,
             difficulty=self.difficulty,
-            server=self.server,
+            server=Server.parse(self.server),
             provider=self.provider,
-            user_id=self.qq if self.qq is not None else -1,
-            achievement=self.achievement/10000,
+            qq=self.qq,
+            achievement=self.achievement,
             dxscore=self.dxscore,
             dxscore_max=dxscore_max,
             combo=self.combo,
             sync=self.sync,
             update_at=self.update_at,
+            dxrating_cache=self.dxrating_cache,
         )
 
     def update(self, ach: utils.MaiChartAch) -> None:
-        self.achievement = max(self.achievement, round(ach.achievement * 10000))
+        self.achievement = max(self.achievement, ach.achievement)
         self.dxscore = max(self.dxscore, ach.dxscore)
         self.combo = max(self.combo, ach.combo)
         self.sync = max(self.sync, ach.sync)
@@ -320,7 +324,7 @@ class MaiData(Model):
 
     def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiData:
         zip_path = Path(self.zip_path) if self.zip_path else None
-        img_path = Path(self.cover_path) if self.cover_path else Path("bg.png")
+        cover_path = Path(self.cover_path) if self.cover_path else Path("bg.png")
 
         maidata = utils.MaiData(
             shortid=self.shortid,
@@ -331,8 +335,10 @@ class MaiData(Model):
             cabinet=self.cabinet,
             version_jp=self.version_jp,
             version_cn=self.version_cn,
-            converter=self.provider or "",
-            img_path=img_path,
+            provider=self.provider or "",
+            cover_path=cover_path,
+            audio_path=Path(self.audio_path) if self.audio_path else None,
+            pv_path=Path(self.pv_path) if self.pv_path else None,
             zip_path=zip_path,
             _tg_adx_id_cache=self._tg_adx_id_cache,
             _tg_zip_id_cache=self._tg_zip_id_cache,
@@ -448,16 +454,19 @@ class MaiUser(Model):
 
     def to_utils(self) -> utils.MaiUser:
         return utils.MaiUser(
-            user_id=self.qq,
-            user_telegram_id=self.tg,
+            qq=self.qq,
+            tg=self.tg,
             username=self.username,
-            default_server=self.default_server,
-            plate=self.plate,
+            default_server=Server.parse(self.default_server),
+            plate_version=self.plate_version,
+            plate_code=self.plate_code,
+            diving_fish_sub=self.diving_fish_sub,
+            diving_check_at=self.diving_check_at,
             jp_current_version=self.jp_current_version,
-            jp_update_time=self.jp_update_at,
+            jp_update_at=self.jp_update_at,
             jp_dxra_data=self.jp_dxra_data,
             cn_current_version=self.cn_current_version,
-            cn_update_time=self.cn_update_at,
+            cn_update_at=self.cn_update_at,
             cn_dxra_data=self.cn_dxra_data,
         )
 

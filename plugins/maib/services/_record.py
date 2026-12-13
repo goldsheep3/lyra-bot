@@ -38,29 +38,10 @@ def _chunk_dict(data: dict[str, int], size: int) -> Iterator[dict[str, int]]:
     while chunk := dict(islice(it, size)):
         yield chunk
 
-def _new_record(record: MaiRecord) -> db.MaiRecord:
-    return db.MaiRecord(
-        qq=record.qq,
-        shortid=record.shortid,
-        difficulty=record.difficulty,
-        server=record.server,
-        provider=record.provider,
-        title=record.title,
-        cabinet=record.cabinet,
-        category=record.category,
-        achievement=record.achievement,
-        dxscore=record.dxscore,
-        combo=record.combo,
-        sync=record.sync,
-        play_at=record.play_at,
-        update_at=record.update_at,
-        hash=record.record_hash,
-    )
-
 def _new_record_dict(record: MaiRecord) -> dict:
     return {
         "qq": record.qq,
-        "hash": record.record_hash,
+        "hash": record.hash,
         "shortid": record.shortid,
         "title": record.title,
         "cabinet": record.cabinet,
@@ -138,11 +119,11 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
     else:
         for record in records:
             stmt = select(db.MaiRecord).where(
-                db.MaiRecord.hash == record.record_hash
+                db.MaiRecord.hash == record.hash
             )
             existing = (await session.execute(stmt)).scalar_one_or_none()
             if existing is None:
-                session.add(_new_record(record))
+                session.add(db.MaiRecord(**_new_record_dict(record)))
             elif existing.shortid is None and record.shortid is not None:
                 existing.shortid = record.shortid
 

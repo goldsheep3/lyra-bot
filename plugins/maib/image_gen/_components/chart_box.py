@@ -182,8 +182,7 @@ class ChartBoxBadge:
         img.paste(level_img, (ms.x(ow+4) + diff_x, round(ms.x(ow+4.5) - level_img.size[1] / 2)), level_img)
         # 达成率
         ach = chart.get_ach(server=ach_server)
-        ach_value = round(ach.achievement * 10000)
-        ach_img = AchievementBadge.achievement(ach_value, chart.difficulty, buddy=utage == 'buddy', ms=ms, ui_code=ui_code)
+        ach_img = AchievementBadge.achievement(ach.achievement, chart.difficulty, buddy=utage == 'buddy', ms=ms, ui_code=ui_code)
         img.alpha_composite(ach_img, ms.xy(ow+2, ow+9))
         # DX分数
         dxs_img = DXScoreBadge.dxscore_badge(*ach.dxscore_tuple[:2], lite=True, ms=ms, ui_code=ui_code)
@@ -198,7 +197,7 @@ class ChartBoxBadge:
         sync_y_px = round((ms.x(20-9)-combo_height_px-sync_height_px)/2+ms.x(9)+combo_height_px+ms.x(ow))
         img.paste(sync_img, (ms.x(ow+63), sync_y_px), sync_img)
         # 谱师
-        designer_text = chart.des or "--"
+        designer_text = chart.designer or "--"
         content = get_note_designer_text(is_cn_all=ui_code.is_cn_all) + designer_text
         drawer.text(3.1, 26.5, content, tds=TextDrawStyle(
             fill=difficulty_style.level_text, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2.4)),

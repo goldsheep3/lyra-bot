@@ -265,7 +265,7 @@ def normalize_record(
     server = Server.parse(record.get('server', 'JP'))
 
     return MaiRecord(
-        record_id=None,
+        id=None,
         title=title,
         cabinet=cabinet,
         shortid=None,
@@ -380,8 +380,8 @@ async def build_legacy_lyra_ach_list(
                     difficulty=parsed.difficulty,
                     server=parsed.server,
                     provider='lyrasync-oto',
-                    user_id=user_id,
-                    achievement=parsed.achievement,
+                    qq=user_id,
+                    achievement=round(parsed.achievement * 10_000),
                     dxscore=parsed.dxscore,
                     combo=parsed.combo,
                     sync=parsed.sync,
@@ -410,8 +410,8 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         difficulty=level_idx + 2,
         server=server,
         provider='diving-fish',
-        user_id=record.get("user_id", -1),
-        achievement=record.get("achievements", 0.0),
+        qq=record.get("user_id"),
+        achievement=round(float(record.get("achievements", 0.0)) * 10_000),
         dxscore=record.get("dxScore", 0),
         combo=Combos.find_id(record.get("fc", "").lower()) or 0,
         sync=Syncs.find_id(record.get("fs", "").lower()) or 0,

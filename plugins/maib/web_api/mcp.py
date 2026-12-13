@@ -10,7 +10,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .. import services, utils
+from .. import services
+from ..utils.models import MaiData
 
 
 class _BearerTokenMiddleware(BaseHTTPMiddleware):
@@ -32,7 +33,7 @@ class _BearerTokenMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def _serialize_song(song: utils.MaiData) -> dict[str, Any]:
+def _serialize_song(song: MaiData) -> dict[str, Any]:
     return {
         "shortid": song.shortid,
         "title": song.title,
@@ -45,10 +46,10 @@ def _serialize_song(song: utils.MaiData) -> dict[str, Any]:
         "is_utage": song.is_utage,
         "utage_tag": song.utage_tag,
         "buddy": song.buddy,
-        "aliases": [alias.alias for alias in song.aliases],
+        "aliases": [alias.name for alias in song.aliases],
         "charts": [
             {
-                "chart_id": {"shortid": chart.shortid, "difficulty": chart.difficulty},
+                "chart_id": chart.chartid._asdict(),
                 "difficulty": chart.difficulty,
                 "lv_jp": chart.lv_jp,
                 "lv_cn": chart.lv_cn,

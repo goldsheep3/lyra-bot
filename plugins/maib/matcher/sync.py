@@ -144,12 +144,12 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
     """处理命令: sytb (水鱼同步)"""
     user_id = int(event.get_user_id())
     maiuser = await get_or_create_maiuser(event, target_id=user_id)
-    if maiuser.user_id is None:
+    if maiuser.qq is None:
         await matcher.finish(await reply("link.get_more_info"))
         return
 
     # 更新水鱼数据并生成差异报告
-    report = await get_sy_and_upload(maiuser.user_id)
+    report = await get_sy_and_upload(maiuser.qq)
     payload: list = [
         ("at", (maiuser.username, user_id)),
     ]
@@ -170,11 +170,11 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
 @get_sync_code.handle()
 async def get_sync_code_handled(event: Event, matcher: Matcher, reply: Reply = reply):
     maiuser = await get_or_create_maiuser(event)
-    if maiuser.user_id is None:
+    if maiuser.qq is None:
         await matcher.finish(await reply("link.get_more_info"))
         return
 
-    issue = await services.websync.create_pairing_code(qq=maiuser.user_id)
+    issue = await services.websync.create_pairing_code(qq=maiuser.qq)
     expires_text = issue.expires_at.strftime("%Y-%m-%d %H:%M:%S")
     await matcher.finish(
         "在线同步配对码如下，5 分钟内仅可使用一次。\n"
@@ -234,7 +234,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         return  # 静默退出未被捕获的其他情况
 
     maiuser = await get_or_create_maiuser(event)
-    user_id = maiuser.user_id
+    user_id = maiuser.qq
     file_version = file_version or "v0.2.3"  # dxrating.net 兼容脚本的默认版本号
 
     if not isinstance(file_data, list) or len(file_data) == 0:

@@ -30,7 +30,7 @@ def _deduplicate_achs(
         ach = a.copy()
         ach.server = server
         ach.provider = provider
-        ach.user_id = qq
+        ach.qq = qq
         key = ach.chartid
         previous = unique.get(key)
         if previous is None:
@@ -84,10 +84,10 @@ def _new_ach(ach: MaiChartAch) -> db.MaiChartAch:
     return db.MaiChartAch(
         shortid=ach.shortid,
         difficulty=ach.difficulty,
-        qq=ach.user_id,
+        qq=ach.qq,
         server=ach.server,
         provider=ach.provider,
-        achievement=round(ach.achievement * 10000),
+        achievement=ach.achievement,
         dxscore=ach.dxscore,
         combo=ach.combo,
         sync=ach.sync,
@@ -274,8 +274,8 @@ async def _get_achs_from_records(
             difficulty=row.difficulty,
             server=server,
             provider=provider,
-            user_id=qq,
-            achievement=row.max_achievement / 10000,
+            qq=qq,
+            achievement=row.max_achievement,
             dxscore=row.max_dxscore,
             combo=row.max_combo,
             sync=row.max_sync,

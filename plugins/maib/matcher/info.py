@@ -121,7 +121,7 @@ async def mai_what_song_handled(event: Event, matcher: Matcher, groups: tuple = 
     keyword = keyword.strip(' ')
 
     maiuser = await get_or_create_maiuser(event)
-    qq = maiuser.user_id
+    qq = maiuser.qq
 
     try:
         # 搜索歌曲

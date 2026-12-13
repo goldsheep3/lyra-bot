@@ -59,9 +59,11 @@ class AchKey(NamedTuple):
 class MaiAlias:
     """maimai 歌曲别名信息"""
     shortid: int
-    alias: str
+    name: str
     create_at: datetime
-    create_qq: int
+    create_qq: int | None
+    create_by: int | None = None
+    id: int | None = None
 
 
 @dataclass
@@ -71,14 +73,22 @@ class MaiChartAch:
     difficulty: int
     server: Server
     provider: str
-    user_id: int
-    achievement: float  # TODO
+    qq: int | None
+    achievement: Achievement  # 万分之一百分点，100% = 1_000_000
     dxscore: int = 0
     dxscore_max: int = 0
     combo: int = 0
     sync: int = 0
     update_at: datetime = DEFAULT_DATETIME
     play_at: datetime | None = None
+    id: int | None = None
+    dxrating_cache: int = 0
+
+    def achievement_f(self) -> float:
+        return self.achievement / 10_000
+
+    def achievement_s(self) -> str:
+        return f"{self.achievement_f():.4f}%"
 
     @property
     def chartid(self) -> ChartID:
@@ -152,7 +162,7 @@ class MaiChartAch:
             combo=max(self.combo, other.combo),
             sync=max(self.sync, other.sync),
             update_at=datetime.now(),
-            user_id=self.user_id,
+            qq=self.qq,
             provider=self.provider or other.provider,
         )
 
@@ -168,7 +178,7 @@ class MaiChartAch:
             difficulty=self.difficulty,
             server=self.server,
             provider=self.provider,
-            user_id=self.user_id,
+            qq=self.qq,
             achievement=self.achievement,
             dxscore=self.dxscore,
             dxscore_max=self.dxscore_max,
@@ -176,6 +186,8 @@ class MaiChartAch:
             sync=self.sync,
             update_at=self.update_at,
             play_at=self.play_at,
+            id=self.id,
+            dxrating_cache=self.dxrating_cache,
         )
 
 
@@ -197,12 +209,8 @@ class MaiChart:
     )
 
     @property
-    def des(self) -> str:
-        return self.designer
-
-    @des.setter
-    def des(self, value: str):
-        self.designer = value
+    def chartid(self) -> ChartID:
+        return ChartID(self.shortid, self.difficulty)
 
     @property
     def note_count(self) -> int:
@@ -229,8 +237,8 @@ class MaiChart:
                 difficulty=self.difficulty,
                 server=server,
                 provider='unknown',
-                user_id=-1,
-                achievement=-100
+                qq=None,
+                achievement=-1_000_000,
             )
         return ach
 
@@ -252,7 +260,7 @@ class MaiChart:
         """根据成就率和定数计算 DX Rating"""
         if achievement is None:
             ach_obj = self.get_ach(server)
-            achievement = round(ach_obj.achievement * 10000)
+            achievement = ach_obj.achievement
             combo = ach_obj.combo
         else:
             combo = combo if combo is not None else 0
@@ -296,15 +304,15 @@ class MaiData:
     cabinet: Literal['SD', 'DX']  # 乐曲谱面类型
     version_jp: int             # 乐曲在 JP 服务器的版本 ID
     version_cn: Optional[int]   # 乐曲在 CN 服务器的版本 ID
-    converter: str              # 乐曲数据提供者
-    img_path: Path              # 乐曲封面图片路径（相对）
+    provider: str               # 乐曲数据提供者
+    cover_path: Path            # 乐曲封面图片路径（相对）
     zip_path: Optional[Path] = None  # 乐曲数据压缩包路径（相对）
+    audio_path: Path | None = None
+    pv_path: Path | None = None
 
     is_utage: bool = False      # 是否为 UTAGE 曲目
     utage_tag: str = " "        # UTAGE 曲目标签
     buddy: bool = False         # 乐曲是否为 UTAGE/Buddy 曲目
-    jp_is_plate_required: bool = True  # JP 服务器对应版本获取牌子时是否需要该乐曲
-    cn_is_plate_required: bool = True  # CN 服务器对应版本获取牌子时是否需要该乐曲
     _charts: dict[int, Optional[MaiChart]] = field(
         default_factory=lambda: {i: None for i in range(1, 8)}
     )
@@ -325,14 +333,6 @@ class MaiData:
     @property
     def wholebpm(self) -> int:
         return self.bpm
-
-    def is_plate_required(self, server: Server) -> bool:
-        """返回指定服务器是否要求牌子。"""
-        if server == Server.JP:
-            return self.jp_is_plate_required
-        if server == Server.CN:
-            return self.cn_is_plate_required
-        raise KeyError(f"Invalid server: {server}")
 
     def get_telegram_cache(self, file_type: Literal["adx", "zip"]) -> Optional[str]:
         """获取 Telegram 文件 ID 缓存"""
@@ -363,7 +363,7 @@ class MaiData:
         """
         上下文管理器：打开图片，使用后自动关闭底层资源。
         """
-        path_str = str(self._resolve_data_path(self.img_path))
+        path_str = str(self._resolve_data_path(self.cover_path))
         lower = path_str.lower()
         zip_pos = lower.find(".zip")
 
@@ -456,11 +456,11 @@ class MaiData:
 
     def add_aliases(self, aliases: list[MaiAlias]):
         """添加别名列表（含去重逻辑）"""
-        existing = {a.alias for a in self.aliases}
+        existing = {a.name for a in self.aliases}
         for a in aliases:
-            if a.shortid == self.shortid and a.alias not in existing:
+            if a.shortid == self.shortid and a.name not in existing:
                 self.aliases.append(a)
-                existing.add(a.alias)
+                existing.add(a.name)
 
 
 class LMaiDXRatingEntry(TypedDict):
@@ -481,23 +481,33 @@ def _empty_dxrating_data() -> LMaiDXRatingData:
 
 @dataclass
 class MaiUser:
-    user_id: int
-    user_telegram_id: Optional[int] = None
+    qq: int
+    tg: int | None = None
     username: str = ''
     default_server: Server = Server.CN
-    plate: tuple[int | None, int | None] = (None, None)
+    plate_version: int | None = None
+    plate_code: int | None = None
+    diving_fish_sub: int | None = None
+    diving_check_at: datetime = DEFAULT_DATETIME
 
     jp_current_version: int = 0
-    jp_update_time: datetime = DEFAULT_DATETIME
+    jp_update_at: datetime = DEFAULT_DATETIME
     jp_dxra_data: LMaiDXRatingData = field(default_factory=_empty_dxrating_data)
     cn_current_version: int = 0
-    cn_update_time: datetime = DEFAULT_DATETIME
+    cn_update_at: datetime = DEFAULT_DATETIME
     cn_dxra_data: LMaiDXRatingData = field(default_factory=_empty_dxrating_data)
 
     @property
+    def plate(self) -> tuple[int|None, int|None]:
+        return self.plate_version, self.plate_code
+
+    @plate.setter
+    def plate(self, value: tuple[int|None, int|None]):
+        self.plate_version, self.plate_code = value
+
+    @property
     def has_plate(self) -> bool:
-        """若 plate 中的两个元素都是整数，则证明有牌子"""
-        return all(isinstance(p, int) for p in self.plate)
+        return self.plate_version is not None and self.plate_code is not None
 
     def get_username(self) -> str:
         """获取用户名，若未设置则返回 'maimai'"""
@@ -520,9 +530,9 @@ class MaiUser:
         if server is None:
             server = self.default_server
         if server == Server.JP:
-            dt = self.jp_update_time
+            dt = self.jp_update_at
         elif server == Server.CN:
-            dt = self.cn_update_time
+            dt = self.cn_update_at
         else: raise KeyError(f"Invalid server: {server}")
         return dt
 
@@ -580,7 +590,7 @@ class LMaiB50Data(_LMaiB50DataBase):
 
 @dataclass
 class MaiRecord:
-    record_id: Optional[int]
+    id: int | None
     title: str
     cabinet: Literal["SD", "DX"]
     shortid: Optional[int]
@@ -609,7 +619,7 @@ class MaiRecord:
     ) -> MaiRecord:
         submitted_at = submitted_at or datetime.now(timezone.utc)
         return MaiRecord(
-            record_id=None,
+            id=None,
             title=title,
             cabinet=cabinet,
             shortid=ach.shortid,
@@ -618,7 +628,7 @@ class MaiRecord:
             provider=ach.provider,
             qq=qq,
             category=category,
-            achievement=int(round(ach.achievement*10000)),
+            achievement=ach.achievement,
             dxscore=ach.dxscore,
             combo=ach.combo,
             sync=ach.sync,
@@ -626,6 +636,7 @@ class MaiRecord:
             update_at=submitted_at,
         )
 
+    @property
     def hash(self) -> str:
         """生成用于数据库进行校验的记录哈希"""
         payload = {
@@ -644,10 +655,6 @@ class MaiRecord:
         }
         payload_bytes = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
         return hashlib.sha256(payload_bytes).hexdigest()
-
-    @property
-    def record_hash(self) -> str:
-        return self.hash()
 
 @dataclass
 class MaiRecordBox:

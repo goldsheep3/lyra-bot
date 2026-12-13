@@ -43,7 +43,7 @@ class MaiChartAchDiff:
         if self.old_ach is None:
             text += "0.0000%(    )(    )"
         else:
-            ach_old = f"{self.old_ach.achievement:.4f}%"
+            ach_old = self.old_ach.achievement_s()
             combo_old = Combos.text_short(self.old_ach.combo, default=str(self.old_ach.combo))
             sync_old = Syncs.text_short(self.old_ach.sync, default=str(self.old_ach.sync))
             text += (
@@ -53,7 +53,7 @@ class MaiChartAchDiff:
             )
         text += "  ->  "
         # Line 2 - new achievement
-        ach_new = f"{self.new_ach.achievement:.4f}%"
+        ach_new = self.new_ach.achievement_s()
         combo_new = Combos.text_short(self.new_ach.combo, default=str(self.new_ach.combo))
         sync_new = Syncs.text_short(self.new_ach.sync, default=str(self.new_ach.sync))
         text += (

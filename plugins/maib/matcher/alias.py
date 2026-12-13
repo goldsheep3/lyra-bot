@@ -48,7 +48,7 @@ async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = Rege
         return
 
     maiuser = await get_or_create_maiuser(event)
-    qq = maiuser.user_id
+    qq = maiuser.qq
     if qq is None:
         await matcher.finish(await reply("link.get_more_info"))
         return
