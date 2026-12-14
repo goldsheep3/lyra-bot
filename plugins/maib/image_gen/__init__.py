@@ -6,10 +6,10 @@ from .tools import get_image_bytes
 from .utils import FontManager, FontCode
 from .builder import (
     draw_simple_board,
+    draw_color_board,
     draw_info_board,
     draw_grid_board,
     draw_b50_board,
-    draw_b50_data,
     draw_b50_data,
 )
 
@@ -23,9 +23,9 @@ __all__ = [
     
     # builder
     "draw_simple_board",
+    "draw_color_board",
     "draw_info_board",
     "draw_grid_board",
     "draw_b50_board",
-    "draw_b50_data",
     "draw_b50_data",
 ]

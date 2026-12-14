@@ -20,7 +20,7 @@ from nonebot.adapters.telegram.event import PrivateMessageEvent as TGPrivateMess
 
 from .. import config, utils, services, image_gen, network
 from ..utils.models import Server
-from ..utils.report import MaiChartAchDiffReport, build_diff_report
+from ..utils.report import AchUpdateReport
 from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
 from . import Reply, reply, rule_is_private
 from .message import build_msg
@@ -108,14 +108,14 @@ async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
 
 # --- CN 更新线路---
 
-async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
+async def get_sy_and_upload(qq: int) -> AchUpdateReport:
     # _t_all = time.perf_counter()
     # 获取水鱼数据
     data = await network.DivingFish.dev_player_records(qq=qq)
     # logger.info(f"[PERF] dev_player_records qq={qq}: {time.perf_counter()-_t_all:.3f}s")
     records = data.get('records') if isinstance(data, dict) else None
     if not isinstance(records, list):
-        return MaiChartAchDiffReport(server=Server.CN)
+        return AchUpdateReport(server=Server.CN, provider="diving-fish")
 
     # records 稳定哈希一致时，直接短路跳过上传流程
     # _t0 = time.perf_counter()
@@ -126,7 +126,7 @@ async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
     # logger.info(f"[PERF] check_diving_fish hit={_hit}: {time.perf_counter()-_t0:.3f}s")
     if _hit:
         # logger.info(f"[PERF] get_sy_and_upload TOTAL(skip): {time.perf_counter()-_t_all:.3f}s")
-        return MaiChartAchDiffReport(server=Server.CN)
+        return AchUpdateReport(server=Server.CN, provider="diving-fish")
 
     # _t0 = time.perf_counter()
     _res = await services.achievement.update_achievements(
@@ -142,7 +142,7 @@ async def get_sy_and_upload(qq: int) -> MaiChartAchDiffReport:
 
 
 
-async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> MaiChartAchDiffReport | None:
+async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> AchUpdateReport | None:
     if not ignore_cache_expire:
         check_at = await services.user.get_diving_fish_check_at(qq=qq)
         cache_ttl = timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION)
@@ -150,6 +150,16 @@ async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> MaiCha
             return None
 
     return await get_sy_and_upload(qq)
+
+
+def _import_report_payload(report: AchUpdateReport) -> list[tuple[str, Any]]:
+    payload: list[tuple[str, Any]] = [("text", report.build_summary())]
+    try:
+        if diff_img := report.build_image():
+            payload.append(("image", image_gen.get_image_bytes(diff_img)))
+    except Exception:
+        logger.exception("生成成绩导入报告图片失败")
+    return payload
 
 
 @sytb.handle()
@@ -165,19 +175,21 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
     # 更新水鱼数据并生成差异报告
     report = await get_sy_and_upload(maiuser.qq)
     # logger.info(f"[PERF] sytb get_sy_and_upload: {time.perf_counter()-_t_all:.3f}s changes={report.has_changes}")
-    payload: list = [
-        ("at", (maiuser.username, user_id)),
-    ]
+    payload: list = [("at", (maiuser.username, user_id))]
 
-    if report.has_changes:
-        await matcher.send(await reply("sync.sy.syncing"))
+    if report.imageabled:
+        if report.has_changes:
+            await matcher.send(await reply("sync.sy.synced"))
+        else:
+            await matcher.send(await reply("sync.sy.unexcepeted"))
         # _t0 = time.perf_counter()
-        summary_text, diff_img = build_diff_report(report)
         # logger.info(f"[PERF] build_diff_report: {time.perf_counter()-_t0:.3f}s")
-        
-        payload.append(("text", f"{summary_text}\n"))
-        if diff_img:
-            payload.append(("image", image_gen.get_image_bytes(diff_img)))
+        diff_img = report.build_image()
+        assert diff_img is not None
+        payload += [
+            ("text", f"{report.build_summary()}"),
+            ("image", image_gen.get_image_bytes(diff_img)),
+        ]
     else:
         payload.append(("text", await reply("sync.sy.no_update")))
 
@@ -260,9 +272,12 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
 
     if file_version == "v0.2.3":
         # v0.2.3 / dxrating.net 兼容脚本的导入逻辑，检查 sheetId 字段
-        if "sheetId" not in file_data[0]:
-            return
-        if "__dxrt__" not in file_data[0].get("sheetId", ""):
+        if not any(
+            isinstance(row, dict)
+            and isinstance(sheet_id := row.get("sheetId"), str)
+            and "__dxrt__" in sheet_id
+            for row in file_data
+        ):
             return
 
         await matcher.send("lyra-maisync v0.2.3 脚本数据导入中~请稍等片刻~")
@@ -306,7 +321,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         )
 
         if not legacy_result.ach_list:
-            report = MaiChartAchDiffReport(server=Server.JP)
+            report = AchUpdateReport(server=Server.JP, provider="lyrasync-oto")
         else:
             try:
                 report = await services.achievement.update_achievements(
@@ -321,23 +336,15 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
                 return
 
         for title in legacy_result.unmatched_titles:
-            report.no_data_song.append((0, title, -1))
+            # report.no_data_song.append((0, title, -1))
+            report.new_warn_not_exists(title, 0, 'SD')  # TODO: 这里的难度和机台类型暂时无法从 v0.2.3 数据中获取
         for title_diff in legacy_result.invalid_diff_items:
-            report.other_error_song.append({"type": "invalid_diff", "msg": title_diff})
-        for title_failed in legacy_result.parse_failed_items:
-            report.other_error_song.append({"type": "parse_failed", "msg": title_failed})
+            # report.other_error_song.append({"type": "invalid_diff", "msg": title_diff})
+            report.new_warn_exception(title_diff)
+        report.new_failed(len(legacy_result.parse_failed_items))
+        report.set_count(len(file_data))
 
-        summary_text, diff_img = build_diff_report(
-            report,
-            file_count=len(file_data),
-            parsed_count=len(legacy_result.ach_list),
-        )
-
-        payload: list[tuple[str, Any]] = [("text", summary_text)]
-        if diff_img:
-            payload.append(("image", image_gen.get_image_bytes(diff_img)))
-
-        await build_msg(matcher, event, payload, tag='finish')
+        await build_msg(matcher, event, _import_report_payload(report), tag='finish')
         return
 
     if file_version.startswith("v0.3."):
@@ -351,15 +358,5 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
             await matcher.finish("同步到数据库时出错了……请联系监护人确认情况哦qwq")
             return
 
-        summary_text, diff_img = build_diff_report(
-            report,
-            file_count=len(file_data),
-            parsed_count=report.parsed_count,
-        )
-
-        payload: list[tuple[str, Any]] = [("text", summary_text)]
-        if diff_img:
-            payload.append(("image", image_gen.get_image_bytes(diff_img)))
-
-        await build_msg(matcher, event, payload, tag='finish')
+        await build_msg(matcher, event, _import_report_payload(report), tag='finish')
         return

@@ -1,9 +1,9 @@
 import time
-from typing import Optional, Sequence, Mapping, Any
+from typing import Optional, Sequence
 from datetime import datetime, timezone
 
 from ..utils.models import MaiChartAch, MaiRecord, Server, ChartID, AchKey
-from ..utils.report import MaiChartAchDiffReport, MaiChartAchDiff
+from ..utils.report import AchUpdateReport
 from ..utils.sync import build_records
 from ..utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ._refresh import _refresh_user_charts_dxrating
@@ -131,10 +131,11 @@ async def _update_achievements(
     session: AsyncSession,
     submitted_at: datetime,
     save_snapshots: bool = False,
-) -> MaiChartAchDiffReport:
+) -> AchUpdateReport:
     # _t_all = time.perf_counter()
-    report = MaiChartAchDiffReport(server=server)
     provider = provider or DEFAULT_PROVIDER.get(server, UNKNOWN_PROVIDER)
+    report = AchUpdateReport(server=server, provider=provider)
+
     # _t0 = time.perf_counter()
     achs = _deduplicate_achs(achs, qq=qq, server=server, provider=provider)
     # logger.info(f"[PERF]   _deduplicate_achs n={len(achs)}: {time.perf_counter()-_t0:.3f}s")
@@ -159,10 +160,13 @@ async def _update_achievements(
         chartid, achkey = ach.chartid, ach.achkey
         chart = chart_map.get(chartid)
         if chart is None:
-            # TODO report 的语义也需要二次确认，并修改为 NamedTuple 而非 tuple
-            # 目前看来，是 id + name + difficulty
-            # 要改的话可以改成 *chartid + name
-            report.no_data_song.append((ach.shortid, f"id{ach.shortid}", ach.difficulty))
+            if ach.shortid >= 100000:
+                cabinet = '宴'
+            elif ach.shortid >= 10000:
+                cabinet = 'DX'
+            else:
+                cabinet = 'SD'
+            report.new_warn_not_exists(f"id{ach.shortid}", ach.difficulty, cabinet)
             continue
 
         db_existing_ach = existing_map.get(achkey)
@@ -170,31 +174,29 @@ async def _update_achievements(
             # 谱面成绩新增
             persisted_ach = _new_ach(ach)
             session.add(persisted_ach)
-            # TODO Diff 也缺 provider，我真服啦
-            report.new_song.append(MaiChartAchDiff(
+            report.new_insert(
                 shortid=chart.shortid,
-                difficulty=chart.difficulty,
                 title=chart.maidata.title if chart.maidata else f"id{chart.shortid}",
+                difficulty=chart.difficulty,
                 server=server,
-                new_ach=ach,
-                old_ach=None
-            ))
+                new=ach
+            )
         else:
             # 谱面成绩更新
             old_ach = db_existing_ach.to_utils()
             if not old_ach.has_update(ach):
-                report.no_update_song_count += 1
+                report.new_passed()
                 continue
             db_existing_ach.update(ach)
             persisted_ach = db_existing_ach
-            report.updated_song.append(MaiChartAchDiff(
+            report.new_update(
                 shortid=chart.shortid,
                 difficulty=chart.difficulty,
                 title=chart.maidata.title if chart.maidata else f"id{chart.shortid}",
                 server=server,
-                new_ach=db_existing_ach.to_utils(),
-                old_ach=old_ach
-            ))
+                new=db_existing_ach.to_utils(),
+                old=old_ach
+            )
         if save_snapshots:
             snapshots.append(MaiRecord.from_ach(
                 persisted_ach.to_utils(dxscore_max=chart.dxscore_max),
@@ -253,7 +255,7 @@ async def check_diving_fish(*, qq: int, hash: str) -> bool:
 
 async def update_achievements(*, achs: Sequence[MaiChartAch], 
                               server: Server, provider: str, qq: int,
-                              diving_fish_hash: Optional[str] = None) -> MaiChartAchDiffReport:
+                              diving_fish_hash: Optional[str] = None) -> AchUpdateReport:
     """上传成绩并返回报告，支持自动更新 hash。
 
     Args:
@@ -341,8 +343,8 @@ async def _update_achievements_from_records(
     qq: int,
     session: AsyncSession,
     submitted_at: datetime,
-) -> MaiChartAchDiffReport:
-    report = MaiChartAchDiffReport(server=server)
+) -> AchUpdateReport:
+    report = AchUpdateReport(server=server, provider=provider)
     if not chartids:
         return report
     achs = await _get_achs_from_records(
@@ -361,7 +363,7 @@ async def _update_achievements_from_records(
         submitted_at=submitted_at,
     )
 
-async def ingest_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> MaiChartAchDiffReport:
+async def ingest_records(file_data: Sequence[object], *, qq: int) -> AchUpdateReport:
     submitted_at = datetime.now(timezone.utc)
     records = build_records(file_data, qq=qq, submitted_at=submitted_at)
     async with get_session() as session:
@@ -374,12 +376,11 @@ async def ingest_records(file_data: Sequence[Mapping[str, Any]], *, qq: int) -> 
             session=session,
             submitted_at=submitted_at,
         )
+        for title, difficulty in records.invalid_diff_title_diffstr_tuples:
+            report.new_warn_exception(f"{title or 'unknown'}[{difficulty or '?'}]")
+        report.new_failed(len(records.parse_failed_titles))
+        for title, cabinet, difficulty in result["unmatched"]:
+            report.new_warn_not_exists(title, difficulty, cabinet)
+        report.set_count(len(file_data))
         await session.commit()
-    for title, difficulty in records.invalid_diff_title_diffstr_tuples:
-        report.other_error_song.append({"type": "invalid_diff", "msg": f"{title or "unknown"}[{difficulty or "?"}]"})
-    for title in records.parse_failed_titles:
-        report.other_error_song.append({"type": "parse_failed", "msg": title or "unknown"})
-    for title, cabinet, difficulty in result["unmatched"]:
-        report.no_data_song.append((0, f"{title}[{cabinet}]", difficulty))
-    report.parsed_count = len(records.records)
     return report

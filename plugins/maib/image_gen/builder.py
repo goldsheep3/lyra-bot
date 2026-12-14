@@ -4,6 +4,7 @@ image_gen.builder
 """
 from ._components import (
     draw_simple_board,
+    draw_color_board,
     draw_info_board,
     draw_grid_board,
     draw_b50_board,
@@ -13,6 +14,7 @@ from ._components import (
 
 __all__ = [
     "draw_simple_board",
+    "draw_color_board",
     "draw_info_board",
     "draw_grid_board",
     "draw_b50_board",

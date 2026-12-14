@@ -121,7 +121,7 @@ class FontCode(StrEnum):
     # JBMono_ExtraLightItalic = "JetBrains_Mono/static/JetBrainsMono-ExtraLightItalic.ttf"
     # JBMono_Light = "JetBrains_Mono/static/JetBrainsMono-Light.ttf"
     # JBMono_LightItalic = "JetBrains_Mono/static/JetBrainsMono-LightItalic.ttf"
-    # JBMono_Regular = "JetBrains_Mono/static/JetBrainsMono-Regular.ttf"
+    JBMono_Regular = "JetBrains_Mono/static/JetBrainsMono-Regular.ttf"
     # JBMono_Italic = "JetBrains_Mono/static/JetBrainsMono-Italic.ttf"
     JBMono_Medium = "JetBrains_Mono/static/JetBrainsMono-Medium.ttf"
     # JBMono_MediumItalic = "JetBrains_Mono/static/JetBrainsMono-MediumItalic.ttf"
@@ -278,3 +278,16 @@ class ImageManager:
     def plate_default(cls, size: tuple[int, int] = (0, 0), **kwargs) -> Optional[Image.Image]:
         """获取默认的 plate 图"""
         return cls._get_image(cls._plate_path / "default.png", size, **kwargs)
+
+
+# --- 其他工具类 ---
+
+class ColorLine(str):
+    color: str
+    font: Optional[FontCode]
+
+    def __new__(cls, text: str, color: str = "#000000", font: Optional[FontCode] = None):
+        obj = super().__new__(cls, text)
+        obj.color = color
+        obj.font = font
+        return obj

@@ -11,7 +11,6 @@ from nonebot.adapters.onebot.v11 import (Event as OneBotV11Event,)
 from nonebot.adapters.telegram import (Event as TGEvent,)
 
 from .. import config, services, image_gen, network
-from ..utils.report import build_diff_report
 from ..utils.enums import ServerScope
 from . import Reply, reply, sync
 from .context import get_args
@@ -48,8 +47,10 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
     # 解析命令参数
     parsed_uid, target_server = get_args(args_text)
     scope: ServerScope = target_server or ServerScope.CN
-
-    if scope == 'ALL':
+    try:
+        server = scope.to_server()
+    except ValueError:
+        # 目前不兼容 ALL 混合模式
         await matcher.finish(await reply("b50.all_not_supported"))
         return
 
@@ -90,43 +91,36 @@ async def b50_handled(event: Event, matcher: Matcher, groups: dict = RegexDict()
         return
     
     if scope in [ServerScope.CN, ServerScope.ALL]:
-        try:
-            report = await sync.check_sync_cn(qq=target_qq, ignore_cache_expire=True)
-            if report and report.has_changes:
-                if is_querying_self:
-                    # 查询自己：展示详细的同步报告
-                    summary_text, diff_img = build_diff_report(report)
-                    sync_payload: list[tuple[str, Any]] = [
-                        ("at", (sender_username, sender_user_id)),
-                        ("text", f" 已同步水鱼数据！以下是水鱼数据的同步详情：\n\n{summary_text}")
-                    ]
-                    if diff_img:
-                        sync_payload.append(("image", image_gen.get_image_bytes(diff_img)))
-                    sync_payload += [("text", await reply("b50.drawing"))]
-                    await build_msg(matcher, event, sync_payload, tag='send')
+            try:
+                report = await sync.check_sync_cn(qq=target_qq, ignore_cache_expire=True)
+                if report and report.imageabled:
+                    if not is_querying_self:
+                        # 查询他人：简化提示
+                        sync_payload = [
+                            ("at", (sender_username, sender_user_id)),
+                            ("text", await reply("b50.other_updated")),
+                            ("text", await reply("b50.drawing"))
+                        ]
+                    else:
+                        # 查询自己：展示详细的同步报告
+                        diff_img = report.build_image()
+                        assert diff_img is not None
+                        sync_payload = [
+                            ("at", (sender_username, sender_user_id)),
+                            ("text", f" 已同步水鱼数据，{report.build_summary()}"),
+                            ("image", image_gen.get_image_bytes(diff_img)),
+                            ("text", await reply("b50.drawing"))
+                        ]
                 else:
-                    # 查询他人：简化提示
-                    await build_msg(matcher, event, [
-                        ("at", (sender_username, sender_user_id)), ("text", await reply("b50.other_updated")), ("text", reply("b50.drawing"))
-                    ], tag='send')
-              
-            else:
-                await build_msg(matcher, event, [
-                    ("at", (sender_username, sender_user_id)), ("text", await reply("b50.drawing"))
-                ], tag='send')
-                
-        except Exception as e:
-            logger.warning(f"强制刷新水鱼数据失败: {e}")
+                    sync_payload = [
+                        ("at", (sender_username, sender_user_id)),
+                        ("text", await reply("b50.drawing"))
+                    ]
+                await build_msg(matcher, event, sync_payload, tag='send')
+            except Exception as e:
+                logger.warning(f"强制刷新水鱼数据失败: {e}")
 
     maiuser = await services.user.get_or_create_from_qq(qq=target_qq)
-
-    # 获取 services 内已完成 provider 过滤和 ORM 转换的 B50 DTO
-    if scope == ServerScope.ALL:
-        # 目前不兼容 ALL 混合模式
-        await matcher.finish(await reply("b50.all_not_supported"))
-        return
-    else:
-        server = scope.to_server()
     b50_data = await services.query.get_b50(qq=target_qq, server=server, provider=None)
 
     if not (b50_data.b35 or b50_data.b15):

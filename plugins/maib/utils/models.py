@@ -660,14 +660,14 @@ class MaiRecord:
 class MaiRecordBox:
     records: list[MaiRecord] = field(default_factory=list)
     # title, diff (text)
-    invalid_diff_title_diffstr_tuples: set[tuple[str, str]] = field(default_factory=set)
-    parse_failed_titles: set[str] = field(default_factory=set)
+    invalid_diff_title_diffstr_tuples: list[tuple[str, str]] = field(default_factory=list)
+    parse_failed_titles: list[str] = field(default_factory=list)
 
     def add(self, record: MaiRecord):
         self.records.append(record)
 
     def invalid(self, title: str, difficulty: str):
-        self.invalid_diff_title_diffstr_tuples.add((title, difficulty))
+        self.invalid_diff_title_diffstr_tuples.append((title, difficulty))
 
     def parse_failed(self, title: str):
-        self.parse_failed_titles.add(title)
+        self.parse_failed_titles.append(title)

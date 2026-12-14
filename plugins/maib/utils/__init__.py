@@ -9,7 +9,7 @@ from .calculator import (
 from .file_api import OneBotV11FileAPI
 from .git import get_git_head_hash
 from .models import MaiAlias, MaiChartAch, MaiChart, MaiData, LMaiDXRatingData, MaiUser
-from .report import MaiChartAchDiff, MaiChartAchDiffReport, build_diff_report
+from .report import AchUpdateReport
 from .simai import SimaiNoteCount
 from . import sync
 
@@ -24,7 +24,7 @@ __all__ = [
     # models
     "MaiAlias", "MaiChartAch", "MaiChart", "MaiData", "LMaiDXRatingData", "MaiUser",
     # report
-    "MaiChartAchDiff", "MaiChartAchDiffReport", "build_diff_report",
+    "AchUpdateReport",
     # simai
     "SimaiNoteCount",
     

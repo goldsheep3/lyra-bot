@@ -8,7 +8,6 @@ from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
 from nonebot.adapters.telegram import Event as TGEvent
 
 from .. import services, image_gen
-from ..utils.report import build_diff_report
 from ..utils.enums import ServerScope
 from ..utils.models import MaiData
 from . import Reply, reply, sync
@@ -68,23 +67,23 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
         try:
             # info：命中缓存则跳过强制同步（b50/sytb 保持强制刷新）
             report = await sync.check_sync_cn(qq=target_qq, ignore_cache_expire=False)
-            # 核心修改：只有当有更新时才发送提醒，否则静默
-            if report and report.has_changes:
-                if is_querying_self:
-                    # 查询自己：展示详细的同步报告
-                    summary_text, diff_img = build_diff_report(report)
-                    sync_payload: list[tuple[str, Any]] = [
-                        ("at", (sender_username, sender_user_id)),
-                        ("text", f" 已同步水鱼数据！以下是水鱼数据的同步详情：\n\n{summary_text}")
-                    ]
-                    if diff_img:
-                        sync_payload.append(("image", image_gen.get_image_bytes(diff_img)))
-                    await build_msg(matcher, event, sync_payload, tag='send')
-                else:
+            if report and report.imageabled:
+                if not is_querying_self:
                     # 查询他人：简化提示
-                    await build_msg(matcher, event, [
-                        ("at", (sender_username, sender_user_id)), ("text", await reply("b50.other_updated"))
-                    ], tag='send')
+                    sync_payload = [
+                        ("at", (sender_username, sender_user_id)),
+                        ("text", await reply("b50.other_updated"))
+                    ]
+                else:
+                    # 查询自己：展示详细的同步报告
+                    diff_img = report.build_image()
+                    assert diff_img is not None
+                    sync_payload = [
+                        ("at", (sender_username, sender_user_id)),
+                        ("text", f" 已同步水鱼数据，{report.build_summary()}"),
+                        ("image", image_gen.get_image_bytes(diff_img)),
+                    ]
+                await build_msg(matcher, event, sync_payload, tag='send')
         except Exception as e:
             logger.warning(f"强制刷新水鱼数据失败: {e}")
 

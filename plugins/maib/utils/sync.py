@@ -183,29 +183,23 @@ def _format_invalid_diff_title(record: Mapping[str, Any]) -> str:
     return f"{title}[{record.get('diff', '?')}]"
 
 
-def _append_unique(items: list[str], value: str) -> None:
-    value = value.strip()
-    if value and value not in items:
-        items.append(value)
-
-
 # For: `/webapi/__init__.py`, `~/matcher/sync.py`
 
 def build_records(
-    file_data: Sequence[Mapping[str, Any]], *, qq: int, submitted_at: datetime | None = None,
+    file_data: Sequence[object], *, qq: int, submitted_at: datetime | None = None,
 ) -> MaiRecordBox:
     records = MaiRecordBox()
     submitted_at = submitted_at or datetime.now(timezone.utc)
     for raw_record in file_data:
         if not isinstance(raw_record, Mapping):
-            records.parse_failed(f"[unexpected type]{raw_record:16}")
+            records.parse_failed(f"[unexpected type] {type(raw_record).__name__}")
             continue
         title = str(raw_record.get('title', '')).strip() or 'Unknown'
         try:
             record = normalize_record(raw_record, qq=qq, submitted_at=submitted_at)
             records.add(record)
         except KeyError:
-            diff = raw_record.get('diff', '?')
+            diff = str(raw_record.get('diff', '?'))
             records.invalid(title, diff)
         except Exception:
             records.parse_failed(title)
@@ -214,7 +208,7 @@ def build_records(
 
 # For: `~/matcher/sync.py`
 async def build_legacy_lyra_ach_list(
-    file_data: Sequence[Mapping[str, Any]],
+    file_data: Sequence[object],
     *,
     user_id: int,
     resolve_shortid: Callable[[str, str], Awaitable[tuple[Optional[int], str]]],
@@ -224,6 +218,9 @@ async def build_legacy_lyra_ach_list(
     title_type_cache: dict[tuple[str, str], tuple[Optional[int], str]] = {}
 
     for record in file_data:
+        if not isinstance(record, Mapping):
+            result.parse_failed_items.append(f"[unexpected type] {type(record).__name__}")
+            continue
         try:
             parsed = normalize_legacy_lyra_record(record)
             cache_key = (parsed.title, parsed.record_type)
@@ -236,14 +233,11 @@ async def build_legacy_lyra_ach_list(
 
             shortid, display_title = title_type_cache[cache_key]
             if shortid is None:
-                _append_unique(result.unmatched_titles, display_title)
+                result.unmatched_titles.append(display_title)
                 continue
 
             if parsed.difficulty < 0:
-                _append_unique(
-                    result.invalid_diff_items,
-                    f"{parsed.title}[{record.get('diff', '?')}]",
-                )
+                result.invalid_diff_items.append(_format_invalid_diff_title(record))
                 continue
 
             result.ach_list.append(
@@ -262,9 +256,7 @@ async def build_legacy_lyra_ach_list(
             )
 
         except Exception:
-            if isinstance(record, Mapping):
-                rec_title = str(record.get('title', '')).strip() or '(无标题)'
-                _append_unique(result.parse_failed_items, rec_title)
+            result.parse_failed_items.append(_format_parse_failed_title(record))
             continue
     
     return result
