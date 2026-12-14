@@ -114,6 +114,7 @@ sync:
     Ссылка для установки скрипта: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Удалённый адрес, который нужно указать в скрипте: https://lyra-ciane.icu
   sy:
+    synced: "Lyra получила ваши последние данные результатов из Shuiyu!"
     syncing: "Lyra пытается получить ваши последние данные результатов из Shuiyu!"
     no_update: "Проверено! Данные результатов в записях Lyra уже самые свежие."
 

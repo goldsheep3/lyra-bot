@@ -114,6 +114,7 @@ sync:
     Script installation link: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Remote address to configure in the script: https://lyra-ciane.icu
   sy:
+    synced: "Lyra fetched your latest score data from the Suiyu score tracker!"
     syncing: "Lyra is trying to fetch your latest score data from the Suiyu score tracker!"
     no_update: "Checked! The score data recorded by Lyra is already up to date."
 

@@ -180,8 +180,6 @@ async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
     if report.imageabled:
         if report.has_changes:
             await matcher.send(await reply("sync.sy.synced"))
-        else:
-            await matcher.send(await reply("sync.sy.unexcepeted"))
         # _t0 = time.perf_counter()
         # logger.info(f"[PERF] build_diff_report: {time.perf_counter()-_t0:.3f}s")
         diff_img = report.build_image()

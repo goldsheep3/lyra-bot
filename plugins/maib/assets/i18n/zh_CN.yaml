@@ -118,6 +118,7 @@ sync:
     脚本安装链接：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     脚本中需要设置的远程地址：https://lyra-ciane.icu
   sy:
+    synced: "小梨从水鱼查分器获取到最新成绩啦！"
     syncing: "小梨正在尝试从水鱼查分器获取你的最新成绩数据！"
     no_update: "检查过啦！小梨记录的成绩数据已经是最新的啦。"
 

@@ -117,6 +117,7 @@ sync:
     スクリプトのインストールリンク：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     スクリプトで設定するリモートアドレス：https://lyra-ciane.icu
   sy:
+    synced: "外部スコアサイトから最新の成績データを取得したよ！"
     syncing: "外部スコアサイトから最新の成績データを取得しているよ！"
     no_update: "確認したよ！記録されている成績データはもう最新だよ"
 

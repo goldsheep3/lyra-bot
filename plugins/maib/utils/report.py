@@ -134,7 +134,7 @@ class AchUpdateReport:
             # 没有任何变更，直接返回 None
             return None
         
-        from ..image_gen.utils import FontCode, ColorLine as Cstr
+        from ..image_gen.utils import FontCode, ColorLine as Cstr, MS
         from ..image_gen.style import get_difficulty_style as diff_style
         from ..image_gen import draw_color_board
 
@@ -143,11 +143,9 @@ class AchUpdateReport:
             updates.setdefault(u.shortid, []).append(u)
         keys = sorted(updates.keys())
 
-        payload: list[str] = [
-            "maib 成绩变更报告",
-            "",  # \n
-            "// 新增与更新"
-        ]
+        payload: list[str] = ["maib 成绩变更报告"]
+        if self.has_changes:
+            payload += ["", "// 新增与更新"]
         # 正常详情
         for shortid in keys:
             values = updates[shortid]
@@ -199,8 +197,7 @@ class AchUpdateReport:
 
         # 异常详情
         if self.has_unexpected:
-            payload.append("")
-            payload.append("// 更新异常")
+            payload += ["", "// 更新异常"]
             if self.not_exists_count > 0:
                 not_utage = [c for c in self.not_exists_charts if c.cabinet != "宴"]
                 for c in not_utage:
@@ -224,5 +221,5 @@ class AchUpdateReport:
             if self.failed_count > 0:
                 payload.append(f"……还有 {self.failed_count} 个曲目解析直接失败")
 
-        return draw_color_board(payload)
+        return draw_color_board(payload, ms=MS(1))
     

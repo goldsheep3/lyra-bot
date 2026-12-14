@@ -114,6 +114,7 @@ sync:
     스크립트 설치 링크: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     스크립트에 설정할 원격 주소: https://lyra-ciane.icu
   sy:
+    synced: "샤오리가 수어 점수 조회기에서 최신 성적 데이터를 가져왔어요!"
     syncing: "샤오리가 수어 점수 조회기에서 최신 성적 데이터를 가져오려고 하고 있어요!"
     no_update: "확인했어요! 샤오리가 기록한 성적 데이터는 이미 최신이에요."
 
