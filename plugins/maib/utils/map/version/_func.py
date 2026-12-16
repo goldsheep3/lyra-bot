@@ -1,4 +1,3 @@
-from ._data import int
 from ...enums import Server
 
 

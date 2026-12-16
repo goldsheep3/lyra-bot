@@ -6,7 +6,7 @@ from ..utils.models import MaiChartAch, MaiRecord, Server, ChartID, AchKey
 from ..utils.report import AchUpdateReport
 from ..utils.sync import build_records
 from ..utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
-from ._refresh import _refresh_user_charts_dxrating
+from ._refresh import _refresh_user_charts_dxrating, _chunked
 from ._record import _persist_records, update_records
 from .user import _get_maiuser
 from . import _models as db
@@ -300,24 +300,26 @@ async def _get_achs_from_records(
         return []
 
     # 直接取汇总，行内直接可获取每个谱面单行的结果
-    stmt_record = (
-        select(
-            db.MaiRecord.shortid,
-            db.MaiRecord.difficulty,
-            func.max(db.MaiRecord.achievement).label("max_achievement"),
-            func.max(db.MaiRecord.dxscore).label("max_dxscore"),
-            func.max(db.MaiRecord.combo).label("max_combo"),
-            func.max(db.MaiRecord.sync).label("max_sync"),
+    aggregated_rows = []
+    for _chunk in _chunked(chartids):
+        stmt_record = (
+            select(
+                db.MaiRecord.shortid,
+                db.MaiRecord.difficulty,
+                func.max(db.MaiRecord.achievement).label("max_achievement"),
+                func.max(db.MaiRecord.dxscore).label("max_dxscore"),
+                func.max(db.MaiRecord.combo).label("max_combo"),
+                func.max(db.MaiRecord.sync).label("max_sync"),
+            )
+            .where(
+                db.MaiRecord.qq == qq,
+                tuple_(db.MaiRecord.shortid, db.MaiRecord.difficulty).in_(_chunk),
+                db.MaiRecord.server == server,
+                db.MaiRecord.provider == provider,
+            )
+            .group_by(db.MaiRecord.shortid, db.MaiRecord.difficulty)
         )
-        .where(
-            db.MaiRecord.qq == qq,
-            tuple_(db.MaiRecord.shortid, db.MaiRecord.difficulty).in_(chartids),
-            db.MaiRecord.server == server,
-            db.MaiRecord.provider == provider,
-        )
-        .group_by(db.MaiRecord.shortid, db.MaiRecord.difficulty)
-    )
-    aggregated_rows = (await session.execute(stmt_record)).all()
+        aggregated_rows.extend((await session.execute(stmt_record)).all())
 
     achs: list[MaiChartAch] = []
     for row in aggregated_rows:

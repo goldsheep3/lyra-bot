@@ -1,9 +1,6 @@
 from dataclasses import dataclass
 
 
-int = int
-
-
 @dataclass(frozen=True)
 class GenreInfo:
     id: int

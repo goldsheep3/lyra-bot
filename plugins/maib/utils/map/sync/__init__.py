@@ -1,12 +1,11 @@
 from typing import Optional, TypeVar
 
-from ._data import int, SyncInfo, raw_syncs
+from ._data import SyncInfo, raw_syncs
 from .._normalize import normalize_evaluate as normalize
 
 
 __all__ = [
     "Syncs",
-    "int",
     "SyncInfo",
 ]
 

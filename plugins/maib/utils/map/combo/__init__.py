@@ -1,12 +1,11 @@
 from typing import Optional, TypeVar
 
-from ._data import int, ComboInfo, raw_combos
+from ._data import ComboInfo, raw_combos
 from .._normalize import normalize_evaluate as normalize
 
 
 __all__ = [
     "Combos",
-    "int",
     "ComboInfo",
 ]
 

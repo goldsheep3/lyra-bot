@@ -1,12 +1,11 @@
 from typing import Optional, TypeVar
 
-from ._data import int, DifficultyInfo, raw_difficulties
+from ._data import DifficultyInfo, raw_difficulties
 from .._normalize import normalize_basic as normalize
 
 
 __all__ = [
     "Difficulties",
-    "int",
     "DifficultyInfo",
 ]
 

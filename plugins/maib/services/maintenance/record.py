@@ -9,6 +9,7 @@ from ...utils.models import ChartID
 from .. import _models as db
 from .._record import MaiDataTitleKey, _load_unique_shortids
 from ..achievement import _update_achievements_from_records
+from .._refresh import _chunked
 
 
 async def _backfill_record_shortids(
@@ -33,10 +34,12 @@ async def _backfill_record_shortids(
     if not candidates:
         return {}
 
-    stmt = select(db.MaiChart.shortid, db.MaiChart.difficulty).where(
-        tuple_(db.MaiChart.shortid, db.MaiChart.difficulty).in_({chartid for _, chartid in candidates})
-    )
-    existing_chartids = {ChartID(shortid, difficulty) for shortid, difficulty in await session.execute(stmt)}
+    existing_chartids: set[ChartID] = set()
+    for _chunk in _chunked({chartid for _, chartid in candidates}):
+        stmt = select(db.MaiChart.shortid, db.MaiChart.difficulty).where(
+            tuple_(db.MaiChart.shortid, db.MaiChart.difficulty).in_(_chunk)
+        )
+        existing_chartids |= {ChartID(shortid, difficulty) for shortid, difficulty in await session.execute(stmt)}
     affected: dict[tuple[int, Server, str], set[ChartID]] = {}
     for record, chartid in candidates:
         if chartid not in existing_chartids:

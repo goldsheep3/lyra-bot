@@ -1,7 +1,4 @@
-from dataclasses import dataclass
-
-
-int = int
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -10,7 +7,7 @@ class SyncInfo:
     full: str
     short: str
     cn: str
-    aliases: tuple[str, ...] = ()
+    aliases: tuple[str, ...] = field(default_factory=tuple)
     
     def keys(self) -> tuple[str, ...]:
         return (

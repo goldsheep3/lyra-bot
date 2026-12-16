@@ -1,7 +1,4 @@
-from dataclasses import dataclass
-
-
-int = int
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -10,7 +7,7 @@ class DifficultyInfo:
     jp: str
     cn: str
     cn_short: str
-    aliases: tuple[str, ...] = tuple()
+    aliases: tuple[str, ...] = field(default_factory=tuple)
     
     def keys(self) -> tuple[str, ...]:
         return (

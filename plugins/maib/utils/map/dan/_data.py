@@ -1,5 +1,4 @@
 from ._rule import DanLevelID
-from ..version._data import int
 from ...enums import Difficulty
 from ...type import ShortID
 

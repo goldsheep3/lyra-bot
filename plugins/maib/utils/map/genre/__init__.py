@@ -1,13 +1,12 @@
 from typing import Optional, TypeVar
 
-from ._data import int, GenreInfo, raw_genres
+from ._data import GenreInfo, raw_genres
 from .._normalize import normalize_basic as normalize
 from ...fuzzy import fuzzy_get
 
 
 __all__ = [
     "Genres",
-    "int",
     "GenreInfo",
 ]
 

@@ -14,6 +14,14 @@ from . import b50
 from nonebot import logger
 
 
+_CHARTID_CHUNK_SIZE = 200
+
+
+def _chunked(items, size: int = _CHARTID_CHUNK_SIZE) -> list[list]:
+    seq = list(items)
+    return [seq[i:i + size] for i in range(0, len(seq), size)]
+
+
 def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:
     """计算单条成绩当前应缓存的 DXRating"""
     chart = mca.chart
@@ -79,25 +87,27 @@ async def _refresh_metadata(
     # 1. 定数变更：重算对应谱面的单曲 dxrating_cache，并收集受影响玩家
     if chartids:
         current_version = Versions.latest(server)
-        stmt = (
-            select(db.MaiChartAch)
-            .options(
-                selectinload(db.MaiChartAch.chart).options(
-                    load_only(
-                        db.MaiChart.shortid, db.MaiChart.difficulty,
-                        db.MaiChart.lv_jp, db.MaiChart.lv_cn,
-                        raiseload=True,
+        mca_list: list[db.MaiChartAch] = []
+        for _chunk in _chunked(chartids):
+            stmt = (
+                select(db.MaiChartAch)
+                .options(
+                    selectinload(db.MaiChartAch.chart).options(
+                        load_only(
+                            db.MaiChart.shortid, db.MaiChart.difficulty,
+                            db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                            raiseload=True,
+                        ),
+                        noload(db.MaiChart.achs),
+                        noload(db.MaiChart.maidata),
                     ),
-                    noload(db.MaiChart.achs),
-                    noload(db.MaiChart.maidata),
-                ),
+                )
+                .where(
+                    db.MaiChartAch.server == server,
+                    tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
+                )
             )
-            .where(
-                db.MaiChartAch.server == server,
-                tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(list(chartids)),
-            )
-        )
-        mca_list = (await session.execute(stmt)).scalars().all()
+            mca_list.extend((await session.execute(stmt)).scalars().all())
 
         for mca in mca_list:
             mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
@@ -141,28 +151,30 @@ async def _refresh_user_charts_dxrating(
     if not chartids:
         return
 
-    current_version = Versions.latest(server)
-    stmt = (
-        select(db.MaiChartAch)
-        .options(
-            selectinload(db.MaiChartAch.chart).options(
-                load_only(
-                    db.MaiChart.shortid, db.MaiChart.difficulty,
-                    db.MaiChart.lv_jp, db.MaiChart.lv_cn,
-                    raiseload=True,
+    mca_list: list[db.MaiChartAch] = []
+    for _chunk in _chunked(chartids):
+        current_version = Versions.latest(server)
+        stmt = (
+            select(db.MaiChartAch)
+            .options(
+                selectinload(db.MaiChartAch.chart).options(
+                    load_only(
+                        db.MaiChart.shortid, db.MaiChart.difficulty,
+                        db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                        raiseload=True,
+                    ),
+                    noload(db.MaiChart.achs),
+                    noload(db.MaiChart.maidata),
                 ),
-                noload(db.MaiChart.achs),
-                noload(db.MaiChart.maidata),
-            ),
+            )
+            .where(
+                db.MaiChartAch.server == server,
+                db.MaiChartAch.qq == qq,
+                tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
+            )
         )
-        .where(
-            db.MaiChartAch.server == server,
-            db.MaiChartAch.qq == qq,
-            tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(chartids),
-        )
-    )
-    # _t0 = time.perf_counter()
-    mca_list = (await session.execute(stmt)).scalars().all()
+        # _t0 = time.perf_counter()
+        mca_list.extend((await session.execute(stmt)).scalars().all())
     # logger.info(f"[PERF]     refresh query rows={len(mca_list)}: {time.perf_counter()-_t0:.3f}s")
 
     # _t0 = time.perf_counter()

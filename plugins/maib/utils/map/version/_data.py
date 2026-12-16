@@ -1,7 +1,4 @@
-from dataclasses import dataclass
-
-
-int = int
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -9,7 +6,7 @@ class VersionInfo:
     id: int
     name: str
     code: tuple[str, ...]
-    plate: tuple[str, ...] = tuple()
+    plate: tuple[str, ...] = field(default_factory=tuple)
 
 
 _vi = VersionInfo
@@ -44,7 +41,8 @@ raw_versions: dict[int, VersionInfo] = {
     23: _vi(23, name="PRiSM", code=('pri',), plate=('镜',)),
     24: _vi(24, name="PRiSM PLUS", code=('pri+',), plate=('彩',)),
     25: _vi(25, name="CIRCLE", code=('cir',), plate=('丸',)),
-    26: _vi(26, name="CIRCLE PLUS", code=('cir+',), plate=()),
+    26: _vi(26, name="CIRCLE PLUS", code=('cir+',), plate=('廻',)),
+    27: _vi(27, name="MAGiCAL", code=('mag',), plate=()),
 
     # DX (CN)
     2020: _vi(2020, name="舞萌DX", code=('dx2020',), plate=('熊华',)),
@@ -54,4 +52,5 @@ raw_versions: dict[int, VersionInfo] = {
     2024: _vi(2024, name="舞萌DX 2024", code=('dx2024',), plate=('双宴',)),
     2025: _vi(2025, name="舞萌DX 2025", code=('dx2025',), plate=('镜',)),
     2026: _vi(2026, name="舞萌DX 2026", code=('dx2026',), plate=('彩',)),
+    2027: _vi(2027, name="舞萌DX 2027", code=('dx2027',), plate=('丸廻',))
 }
