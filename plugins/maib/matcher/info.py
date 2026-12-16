@@ -33,7 +33,7 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
     # 解析命令参数
     parsed_uid, _scope = get_args(args_text)
     sender_user_id = int(event.get_user_id())
-    scope: ServerScope = _scope or ServerScope.CN
+    scope: ServerScope = _scope or ServerScope.ALL
 
     # 解析用户
     at_qq = None
