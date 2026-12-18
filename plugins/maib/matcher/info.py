@@ -11,7 +11,7 @@ from .. import services, image_gen
 from ..utils.enums import ServerScope
 from ..utils.models import MaiData
 from . import Reply, reply, sync
-from .context import get_args, get_or_create_maiuser
+from .context import ArgsParser, get_or_create_maiuser
 from .message import build_msg
 
 mai_info = on_regex(r"^(id|info)(\d+)\s*(.*)$", priority=10, block=True)
@@ -31,9 +31,9 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
     shortid = int(short_id)
 
     # 解析命令参数
-    parsed_uid, _scope = get_args(args_text)
+    args = ArgsParser(args_text.strip())
     sender_user_id = int(event.get_user_id())
-    scope: ServerScope = _scope or ServerScope.ALL
+    scope: ServerScope = args.get_scope() or ServerScope.ALL
 
     # 解析用户
     at_qq = None
@@ -42,7 +42,7 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
     sender_username = "maimai"
 
     if isinstance(event, OneBotV11Event):
-        parsed_qq = parsed_uid if parsed_uid else None
+        parsed_qq = args.get_user()
         sender_qq = sender_user_id
         for segment in event.get_message():
             if segment.type == "at":

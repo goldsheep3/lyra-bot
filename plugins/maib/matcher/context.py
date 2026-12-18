@@ -1,45 +1,101 @@
-from typing import Literal, Optional, cast
+from typing import Optional
 
 from nonebot.adapters import Event
 from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
 from nonebot.adapters.telegram import Event as TGEvent
 
-from . import Reply, reply
-from .. import config, network, services, utils
+from .. import services, utils
 from ..utils.enums import Server, ServerScope, SLevelSource
 
 
-def get_args(args_text: str) -> tuple[Optional[int], Optional[ServerScope]]:
-    """Parse optional target user id and target server arguments."""
-    target_user_id: Optional[int] = None
-    target_server: Optional[ServerScope] = None
+_map_base = {
+    ServerScope.ALL: ["全服"],
+    ServerScope.JP:  ["日服", "日"],
+    ServerScope.CN:  ["国服", "简中服", "国", "简中"],
+}
 
-    for arg in args_text.split():
-        if arg.isdigit() and target_user_id is None:
-            target_user_id = int(arg)
-        
-        if target_server is None:
+
+class ArgsParser:
+    _map: dict[str, ServerScope] = {
+        alias: scope
+        for scope, aliases in _map_base.items()
+        for alias in aliases
+    }
+
+    def __init__(self, args_text: str):
+        self.args_text = args_text
+        self._args = args_text.split()
+
+        self._user: Optional[int] = None
+        self._user_parsed: bool = False
+
+        self._server: Optional[Server] = None
+        self._scope: Optional[ServerScope] = None
+        self._source: Optional[SLevelSource] = None
+        self._server_parsed: bool = False
+
+    def get_user(self) -> Optional[int]:
+        if self._user_parsed:
+            return self._user
+
+        for arg in self._args:
+            if arg.isascii() and arg.isdigit():
+                self._user = int(arg)
+                break
+        self._user_parsed = True
+        return self._user
+
+    def _server_parse(self):
+        for arg in self._args:
             try:
-                target_server = ServerScope.parse(arg)
-            except Exception:
-                target_server = None
-
-        _map = {
-            "全服": ServerScope.ALL,
+                server = Server.parse(arg)
+            except ValueError:
+                pass
+            else:
+                self._server = server
+                self._scope = ServerScope.parse(server)
+                self._source = SLevelSource.parse(server)
+                break
             
-            "日服": ServerScope.JP,
-            "日": ServerScope.JP,
-            
-            "国服": ServerScope.CN,
-            "简中服": ServerScope.CN,
-            "国": ServerScope.CN,
-            "简中": ServerScope.CN,
-        }
-        if arg in _map:
-            target_server = _map[arg]
+            try:
+                scope = ServerScope.parse(arg)
+            except ValueError:
+                pass
+            else:
+                self._scope = scope
+                self._server = None
+                self._source = None
+                break
 
-    return target_user_id, target_server
+            try:
+                source = SLevelSource.parse(arg)
+            except ValueError:
+                pass
+            else:
+                self._source = source
+                self._server = None
+                self._scope = None
+                break
 
+        self._server_parsed = True
+
+    def get_server(self) -> Optional[Server]:
+        if self._server_parsed:
+            return self._server
+        self._server_parse()
+        return self._server
+
+    def get_scope(self) -> Optional[ServerScope]:
+        if self._server_parsed:
+            return self._scope
+        self._server_parse()
+        return self._scope
+
+    def get_source(self) -> Optional[SLevelSource]:
+        if self._server_parsed:
+            return self._source
+        self._server_parse()
+        return self._source
 
 
 async def get_or_create_maiuser(event: Event, target_id: int | None = None) -> utils.MaiUser:
@@ -51,27 +107,3 @@ async def get_or_create_maiuser(event: Event, target_id: int | None = None) -> u
         return await services.user.get_or_create_from_telegram(tg_id=tg_id)
     else:
         raise ValueError("Unsupported event type")
-
-
-async def get_maidata_with_ach(
-    short_id: int,
-    target_server: Server,
-    user_id: int,
-) -> Optional[tuple[utils.MaiData, Server]]:
-    """Load music data with a user's achievement and apply server fallback."""
-    maidata = await services.catalog.get_maidata(
-        short_id,
-        qq=user_id,
-        # 需要保留目标服缺少定数时回退 JP 的成绩，因此一次加载两服默认 provider。
-        scope=ServerScope.ALL,
-    )
-    if maidata is None:
-        return None
-
-    level_field = SLevelSource.from_server(target_server).lv_field
-    has_target_level = any(
-        getattr(chart, level_field, None) is not None
-        for chart in maidata.charts.values()
-    )
-    actual_server = target_server if has_target_level else Server.JP
-    return maidata, actual_server

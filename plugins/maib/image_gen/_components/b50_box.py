@@ -6,7 +6,7 @@ from PIL import Image
 from typing import Optional
 
 from ...utils import MaiData, get_ap_bonus_value
-from ...utils.enums import UICode, Server, SLevelSource
+from ...utils.enums import UICode, Server, SLevelSource, Difficulty
 from ...utils.map import Versions
 
 from ..color import TRANSPARENT, WHITE
@@ -63,8 +63,8 @@ class B50BoxBadge(MiniBoxBadge):
                                             scale=0.3 if is_b15 else 0.7, ms=MS(ms*16/15))
         img.paste(dxra_img, ms.xy(0, 9), dxra_img)
         
-        # 这里颜色通过判断最多的难度的颜色来确定，现在硬编码 5 (master)
-        style = get_difficulty_style(5, is_cn_all=False)
+        # 这里颜色通过判断最多的难度的颜色来确定，现在硬编码
+        style = get_difficulty_style(Difficulty.MASTER, is_cn_all=False)
         font_pol = FontManager.font(FontCode.MiSans_Heavy, size=ms.x(6))
         tds_pol = DifficultyBadge.tds(style=style, font=font_pol, scale=1).new(anchor='ls')
         text_pol = f"Best{15 if is_b15 else 35}"

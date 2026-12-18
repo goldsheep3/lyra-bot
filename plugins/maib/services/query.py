@@ -182,8 +182,8 @@ async def get_chart_by_level_range(
     qq: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
-) -> Sequence[ChartData]:
-    """通过等级范围获取谱面列表"""
+) -> dict[float, list[ChartData]]:
+    """通过等级范围获取谱面列表，按具体定数分组"""
     level_field = getattr(db.MaiChart, source.lv_field)
     async with get_session() as session:
         stmt = (
@@ -192,14 +192,18 @@ async def get_chart_by_level_range(
             .order_by(level_field.desc(), db.MaiChart.shortid.asc(), db.MaiChart.difficulty.asc())
         )
         db_chart_list = (await session.execute(stmt)).scalars().all()
-        return [
-            ChartData(
-                maidata=item.maidata.to_utils(qq=qq),
-                difficulty=item.difficulty,
-                dxrating=_extract_dxrating(item, qq=qq),
+
+        grouped: dict[float, list[ChartData]] = {}
+        for item in db_chart_list:
+            key = round(getattr(item, source.lv_field), 1)
+            grouped.setdefault(key, []).append(
+                ChartData(
+                    maidata=item.maidata.to_utils(qq=qq),
+                    difficulty=item.difficulty,
+                    dxrating=_extract_dxrating(item, qq=qq),
+                )
             )
-            for item in db_chart_list
-        ]
+        return grouped
 
 
 async def get_chart_by_achievement_range(
