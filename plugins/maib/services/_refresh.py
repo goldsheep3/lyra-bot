@@ -151,9 +151,9 @@ async def _refresh_user_charts_dxrating(
     if not chartids:
         return
 
+    current_version = Versions.latest(server)
     mca_list: list[db.MaiChartAch] = []
     for _chunk in _chunked(chartids):
-        current_version = Versions.latest(server)
         stmt = (
             select(db.MaiChartAch)
             .options(

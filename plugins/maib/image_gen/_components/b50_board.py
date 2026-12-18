@@ -7,13 +7,12 @@ from typing import Literal, Optional, Union, Sequence
 from PIL import Image
 
 from ...utils.map import Versions
-from ...utils.models import MaiData, LMaiB50Data, LMaiDXRatingData, LMaiDXRatingEntry, ChartData
+from ...utils.models import LMaiB50Data, LMaiDXRatingData, ChartData
 from ...utils.constants import DEFAULT_DATETIME
-from ...utils.enums import UICode, Server, ServerScope
-from .. import color as Color
-from ..utils import MS, ImageManager
-from . import CopyrightBadge, B50BoxBadge, UserHeaderBadge
-from ..tools import image_grid_board
+from ...utils.enums import UICode, Server
+from ..utils import MS
+from .b50_box import B50BoxBadge
+from .grid_board import GridBoard, GridSection
 
 
 def draw_b50_board(
@@ -25,64 +24,33 @@ def draw_b50_board(
     line_width: Literal[4, 5] = 5, ms: MS = MS(), ui_code: UICode = UICode.JP
 ) -> Image.Image:
     """绘制 mai_b50 看板"""
-    margin = 10
-    box_w, _ = B50BoxBadge.size()
-    inner_width = line_width * box_w + (line_width - 1) * 5
-    width = inner_width + margin * 2
-    board_title = UserHeaderBadge.board(
-        dxrating=dxrating_data["total"], username=username, avatar=avatar,
-        display_content=f"Update: [{server.value}] {updated}", dan=None, ms=MS(ms*0.6)
-    )
-    
     if cut_version is None:
         cut_version = Versions.b50_cut_version(current_version)
-    def generator(entries: Sequence[ChartData], is_b15: bool):
-        if line_width == 4:
+
+    def section(entries: Sequence[ChartData], is_b15: bool) -> GridSection:
+        header = None
+        if line_width == 4 and entries:
             ra = dxrating_data["b15"]["total"] if is_b15 else dxrating_data["b35"]["total"]
-            ver = current_version if is_b15 else (cut_version - 1)
-            yield B50BoxBadge.header_box(ra, ver, is_b15=is_b15, ms=ms)
-        for index, (maidata, difficulty, dxrating) in enumerate(entries, start=1):
-            yield B50BoxBadge.b50_box(
+            ver = current_version if is_b15 else cut_version - 1
+            header = B50BoxBadge.header_box(ra, ver, is_b15=is_b15, ms=ms)
+
+        images = (
+            B50BoxBadge.b50_box(
                 maidata=maidata, difficulty=difficulty, server=server,
                 current_version=current_version, index=index,
-                is_b15=is_b15, dxrating=dxrating, ms=ms, ui_code=ui_code
+                is_b15=is_b15, dxrating=dxrating, ms=ms, ui_code=ui_code,
             )
-        
-    box_size = B50BoxBadge.size()
-    b35_count = len(b35_entries)
-    b15_count = len(b15_entries)
-        
-    board_b35 = image_grid_board(
-        image_iter=generator(b35_entries, is_b15=False),
-        cols=line_width,
-        gap_px=ms.x(5),
-        total_count=b35_count,
-        box_size_px=ms.xy(*box_size),
+            for index, (maidata, difficulty, dxrating) in enumerate(entries, start=1)
+        )
+        return GridSection(images, len(entries), first_img=header)
+
+    return GridBoard.draw(
+        [section(b35_entries, is_b15=False), section(b15_entries, is_b15=True)],
+        dxrating=dxrating_data["total"], updated=updated, server=server,
+        username=username, avatar=avatar, line_width=line_width,
+        box_size=B50BoxBadge.size(), ms=ms,
     )
-    board_b15 = image_grid_board(
-        image_iter=generator(b15_entries, is_b15=True),
-        cols=line_width,
-        gap_px=ms.x(5),
-        total_count=b15_count,
-        box_size_px=ms.xy(*box_size),
-    )
-    board_last = CopyrightBadge.copyright_mpx(width, ms=ms)
-    boards = [board for board in (board_title, board_b35, board_b15) if board is not None]
-    all_height_msed = ms.x(margin) * 2 + sum(b.height for b in boards) + ms.x(margin) * (len(boards) - 1) + board_last.height
-    result_img = Image.new("RGBA", (ms.x(width), all_height_msed), Color.THEME_CYAN)
-    if bg_img := ImageManager.background(size=result_img.size):
-        result_img.paste(bg_img, (0, 0))
-    curr_y = ms.x(margin)
-    for board in boards:
-        result_img.paste(board, (ms.x(margin), curr_y), board)
-        curr_y += board.height + ms.x(margin)
-        board.close()
-    result_img.paste(board_last, (0, all_height_msed - board_last.height), board_last)
-    board_last.close()
-    
-    final_img = result_img.convert("RGB")
-    result_img.close()
-    return final_img
+
 
 def draw_b50_data(
     data: LMaiB50Data,
