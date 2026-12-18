@@ -93,10 +93,10 @@ class ChartBoxBadge:
             # 非空文本，进行绘制
             drawer.capsule(0, 0, w, h, fill=style.title_bg)
             drawer.text(w/2, h/2, content, tds=TextDrawStyle(
-                fill=style.text, anchor='mm', font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.1))
+                fill=WHITE, anchor='mm', font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.1))
             ))
             drawer.text(w/24, h/2, "拟合:", tds=TextDrawStyle(
-                fill=difficulty_style.text, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2))
+                fill=WHITE, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2))
             ))
             i += 1
 
