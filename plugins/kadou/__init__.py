@@ -17,6 +17,9 @@ reply = locales_init(Path(__file__).parent / "assets" / "lang")
 
 # 初始化插件数据目录
 OVERFLOW_THRESHOLD = 100  # 排卡人数达到该值时触发整活彩蛋
+SIGN_CHARS = r"+\-＋－"
+SIGN_MAP = {"+": "+", "＋": "+", "-": "-", "－": "-"}
+
 data_dir = get_plugin_data_dir()
 data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -59,7 +62,7 @@ def save_json(path: Path, data: dict):
 
 def now_local() -> datetime:
     """Return the business time in UTC+8, independent of host timezone."""
-    tz=timezone(timedelta(hours=8), name="UTC+8")
+    tz = timezone(timedelta(hours=8), name="UTC+8")
     return datetime.now(tz)
 
 # ================= 核心上下文获取 =================
@@ -128,14 +131,15 @@ async def format_status(
 
 def calculate_new_num(current_num: int, sign: str | None, change_num: int) -> tuple[int, str | None]:
     """
-    通用人数计算
+    通用人数计算（兼容全角加减号）
     返回: (新数值, 错误信息)
     """
     if not sign:
         return change_num, None
-    if sign == "+":
+    normalized = SIGN_MAP.get(sign, sign)
+    if normalized == "+":
         return current_num + change_num, None
-    if sign == "-":
+    if normalized == "-":
         new_num = current_num - change_num
         if new_num < 0:
             return current_num, "减少后人数小于0人，请确定"
@@ -231,7 +235,11 @@ async def _(event: OneBotV11GroupMessageEvent, args: dict = RegexDict(), reply: 
 
 # ================= Matcher 2: 普通更新 (同步 Hider) =================
 
-matcher_update = on_regex(r"^(?P<name>[^\d\s+-]{1,2})(?P<sign>[+-])?(?P<num>\d+)$", priority=10, block=True)
+matcher_update = on_regex(
+    rf"^(?P<name>[^\d\s{SIGN_CHARS}]{{1,2}})(?P<sign>[{SIGN_CHARS}])?(?P<num>\d+)$",
+    priority=10,
+    block=True,
+)
 
 @matcher_update.handle()
 async def _(event: OneBotV11GroupMessageEvent, args: dict = RegexDict(), reply: Reply = reply):
@@ -263,7 +271,11 @@ async def _(event: OneBotV11GroupMessageEvent, args: dict = RegexDict(), reply: 
 
 # ================= Matcher 3: Hider 独立更新 =================
 
-matcher_hider_update = on_regex(r"^[.。](?P<name>[^\d\s+-]{1,2})(?P<sign>[+-])?(?P<num>\d+)$", priority=10, block=True)
+matcher_hider_update = on_regex(
+    rf"^[.。](?P<name>[^\d\s{SIGN_CHARS}]{{1,2}})(?P<sign>[{SIGN_CHARS}])?(?P<num>\d+)$",
+    priority=10,
+    block=True,
+)
 
 @matcher_hider_update.handle()
 async def _(event: OneBotV11GroupMessageEvent, args: dict = RegexDict(), reply: Reply = reply):
