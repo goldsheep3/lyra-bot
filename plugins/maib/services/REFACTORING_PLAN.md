@@ -1,789 +1,220 @@
-# maib services 重构规划
+# maib services 重构剩余事项
 
-## 1. 目标
+按 `maib/dev @ a719f70` 静态核对。身份字段、平台绑定和默认来源的迁移已移至 AID 重构规划。
 
-本次重构以 `plugins.maib.services` 为边界，将当前按 CRUD 和历史实现拆分的接口，整理为按业务用例分包的稳定服务层。
+## 1. 事务与并发
 
-最终目标如下：
+- [ ] [用户创建](user.py) 将提交权交给公开用例。`_get_or_create_from_qq` 仍会提交调用方事务，`_create_maiuser_with_username` 在事务中等待水鱼响应。内部建档只做必要的 flush 和 refresh。若保留昵称补全，在事务外请求，再用短事务更新。同步调整独立建档和 Aime 调用路径。
+- [ ] [Aime 绑定](aime.py) 在 `link` 中用保存点或数据库冲突处理隔离并发建档、首次插卡冲突。避免整笔回滚后继续绑定。并发绑定同一卡时仅一方成功，另一方能区分本人已绑定与他人已绑定。
+- [ ] [在线配对](websync.py) 将 `create_pairing_code` 的新用户创建与配对写入放进同一事务。兑换时用条件更新或行锁原子占用未使用且未过期的配对码。并发兑换同一码只能成功一次，失败请求不能撤销成功请求签发的令牌。
 
-1. 对外仅暴露业务用例，不暴露 ORM、`AsyncSession` 或事务辅助器。
-2. 公开方法负责创建和结束事务；访问数据库的非公开方法必须加入调用方事务。
-3. 移除 `get_session`、`execute_func` 以及公开方法的可选 `session` 参数。
-4. 将 `services.refactoring` 中已经稳定的新接口移至正式业务模块。
-5. 被新接口完整替代的旧顶层接口不再保留兼容导出。
-6. 保留尚未重写的列表筛选业务，并将静态方法转换为普通函数。
-7. `services/__init__.py` 只包含模块 import 和 `__all__`。
+## 2. 内部接口与依赖
 
-## 2. 边界与术语
+- [ ] 将 [websync.py](websync.py) 中接收 session 的 `exchange_pairing_code2`、`authenticate_access_token2`、`get_new_hash` 改为私有辅助函数。统一内部数据库函数的 `session` 为必填且仅限关键字传入，检查 [alias.py](alias.py) 的 `_song_exists`、[catalog.py](catalog.py) 的 `_search_query` 和 [maintenance/catalog.py](maintenance/catalog.py) 的批量更新函数。
+- [ ] 消除内部模块对公开业务模块的反向依赖。[_record.py](_record.py) 从 [catalog.py](catalog.py) 导入标题批查函数，[_refresh.py](_refresh.py) 依赖 [b50.py](b50.py) 的缓存锁、轻量查询和回写函数。将共享实现下沉到私有模块，继续复用调用方事务。
 
-### 2.1 公开方法
+## 3. 待验证
 
-满足以下条件的方法属于公开服务方法：
+- [ ] 在 SQLite 和 PostgreSQL 上验证批量插入、重复导入、回填及冲突处理。对记录写入、成绩聚合、Rating 刷新和来源哈希更新注入失败，确认同一用例内没有部分提交。
+- [ ] 回归 matcher、Web API、MCP 与维护任务，覆盖列表筛选和排序、B50、别名权限、Aime 并发绑定、配对码并发兑换及 ShortID 重映射。仓库中未找到覆盖这些场景的自动化测试，运行结果待核实。
 
-- 可由 `plugins.maib` 中 matcher、Web API、定时维护任务等 services 包外代码调用；
-- 参数和返回值不包含 ORM 模型；
-- 不接受 `session` 参数；
-- 自行管理所需的 session 和事务；
-- 对调用方提供稳定的业务语义，而不是数据库 CRUD 语义。
 
-### 2.2 内部数据库方法
+# maib AID 重构规划
 
-访问数据库但不对 services 包外公开的方法：
+基线为 `maib/dev @ a719f70`，maib 迁移基线为 `835a2b88c9d1`，账号依赖为 `nonebot-plugin-locales v0.2.0`。
+尚未检查线上数据或执行迁移。下文路径相对 `plugins/maib/`。
 
-- 使用下划线前缀或放入 `_internal` 包；
-- 必须通过仅关键字参数接收 `session: AsyncSession`；
-- 不允许将 `session` 声明为 `Optional`；
-- 不允许自行创建 session；
-- 不允许 `commit` 或 `rollback`；
-- 可以按需 `flush` 和 `refresh`；
-- 只能参与公开用例创建的事务。
+## 1. 目标与阶段
 
-### 2.3 纯计算辅助函数
-
-不访问数据库的格式化、规范化、合并和 DTO 构造函数不强制接收 session，例如：
-
-- `_normalize_ach`
-- `_build_diff`
-- `_normalize_access`
-- `_json_safe`
-
-这些函数应保持纯函数特征，不引入无意义的数据库依赖。
-
-## 3. 目标目录结构
-
-```text
-services/
-├── __init__.py
-├── models.py                   # ORM 模型，不属于公开服务 API
-├── catalog.py                  # 单曲获取、曲名/别名搜索
-├── query.py                    # 曲目、谱面、成绩列表筛选
-├── alias.py                    # 用户别名操作
-├── achievement.py              # 聚合成绩写入
-├── record.py                   # 原始游玩记录导入
-├── b50.py                      # B50 聚合
-├── user.py                     # 用户及平台账号关联
-├── aime.py                     # Aime 卡绑定
-├── websync.py                  # Web 配对码及访问令牌
-├── archive.py                  # 谱面文件标识
-├── mcp_sql.py                  # MCP 只读 SQL
-├── maintenance/
-│   ├── __init__.py
-│   ├── catalog.py              # 曲库和元数据维护
-│   ├── alias.py                # 外部别名库同步
-│   ├── id_mapping.py           # shortid 重映射
-│   └── record.py               # 历史记录回填和重建
-└── _internal/
-    ├── __init__.py
-    ├── catalog_repo.py
-    ├── achievement_repo.py
-    ├── record_repo.py
-    ├── user_repo.py
-    ├── sync_state.py
-    └── rating_refresh.py
-```
-
-`refactoring` 是迁移期命名空间，重构完成后删除。
-
-## 4. 最终公开方法表
-
-### 4.1 稳定业务接口
-
-| 模块 | 最终方法 | 当前来源 | 说明 |
-|---|---|---|---|
-| `catalog` | `get_maidata` | `refactoring.catalog.get_maidata` | 按 shortid 返回曲目 DTO |
-| `catalog` | `search_maidata` | `refactoring.catalog.search_maidata` | 按标题或别名搜索曲目 DTO |
-| `query` | `list_maidata_by_genre` | `get_mdt_list.genre` | 按流派筛选曲目 |
-| `query` | `list_maidata_by_version` | `get_mdt_list.version` | 按版本范围筛选曲目 |
-| `query` | `list_charts_by_level` | `get_mct_list.level` | 按定数范围筛选谱面 |
-| `query` | `list_achievements_by_user` | `get_mca_list.user` | 获取用户成绩列表 |
-| `query` | `list_achievements_by_rate` | `get_mca_list.achievement` | 按完成率筛选成绩 |
-| `query` | `list_achievements_by_dxrating` | `get_mca_list.dxrating` | 按 DX Rating 筛选成绩 |
-| `alias` | `add_alias` | `refactoring.alias.add_alias` | 添加用户别名 |
-| `alias` | `remove_alias` | `refactoring.alias.remove_alias` | 删除用户本人创建的别名 |
-| `achievement` | `is_source_current` | `get_last_sy_hash` | 判断指定来源哈希是否已经成功处理 |
-| `achievement` | `update_achievements` | `upd_ach_batch` | 写入已经聚合好的成绩并刷新派生缓存；成功时可同时记录来源哈希 |
-| `record` | `ingest_records` | `add_record_batch` + `get_record_achs` + `upd_ach_batch` | 原子完成记录写入、聚合、成绩更新和缓存刷新 |
-| `b50` | `get_b50_data` | `refactoring.b50.get_b50_data` | 返回 B50 DTO |
-| `user` | `get_or_create_from_qq` | `refactoring.user.get_or_create_maiuser_from_qq` | 获取或创建 QQ 用户 DTO |
-| `user` | `get_or_create_from_telegram` | `refactoring.user.get_or_create_maiuser_from_tg` | 获取或创建 Telegram 用户 DTO |
-| `user` | `get_qq_from_telegram` | `refactoring.link.get_qq_from_tg` | 查询 Telegram 绑定的 QQ |
-| `user` | `link_telegram` | `set_mu_tgid` | 建立 QQ 与 Telegram 关联 |
-| `user` | `unlink_telegram` | `del_mu_tgid` | 移除 QQ 与 Telegram 关联 |
-| `aime` | `link` | `refactoring.aime.link` | 绑定 Aime 卡 |
-| `aime` | `unlink` | `refactoring.aime.unlink` | 解绑 Aime 卡 |
-| `aime` | `find` | `refactoring.aime.find_aime` | 按完整卡号查询当前绑定 |
-| `aime` | `find_by_access4` | `refactoring.aime.find_aime_by_access4` | 按后四位查询卡片 |
-| `aime` | `list_for_user` | `refactoring.aime.get_aimes` | 返回用户当前绑定卡片 |
-| `websync` | `create_pairing_code` | 当前同名方法 | 创建 Web 配对码 |
-| `websync` | `exchange_pairing_code` | 当前同名方法 | 交换配对码并签发访问令牌 |
-| `websync` | `authenticate_access_token` | 当前同名方法 | 验证访问令牌 |
-| `archive` | `update_telegram_file_id` | `upd_mdt_tg_fileid` | 更新谱面包 Telegram 文件标识 |
-| `mcp_sql` | `sql_query` | `refactoring.mcp_sql.sql_query` | 执行受限只读 SQL |
-
-### 4.2 维护任务接口
-
-维护接口允许 services 包外的定时任务调用，但不作为 matcher 或 Web API 的常规业务接口。
-
-| 模块 | 最终方法 | 当前来源 | 说明 |
-|---|---|---|---|
-| `maintenance.catalog` | `sync_song_library` | `refactoring.catalog.sync_song_library` | 同步曲库 |
-| `maintenance.catalog` | `apply_cn_metadata` | `refactoring.catalog.apply_cn_metadata` | 更新国服版本、定数和 Rating 缓存 |
-| `maintenance.catalog` | `apply_fit_levels` | 新增，包装 `set_mct_level_batch(..., FIT)` | 更新拟合定数 |
-| `maintenance.catalog` | `has_song_library` | `refactoring.catalog.has_song_library` | 判断曲库是否为空 |
-| `maintenance.alias` | `sync_aliases` | 包装 `add_ma_batch` | 批量同步外部别名库 |
-| `maintenance.id_mapping` | `get_pending_mappings` | 当前同名方法 | 获取待处理 shortid 映射 |
-| `maintenance.id_mapping` | `resolve_mapping` | `resolve_id_mapping` | 执行一条 shortid 映射 |
-| `maintenance.record` | `backfill_and_rebuild_achievements` | `backfill_record_shortids` + 后续聚合更新 | 回填历史记录并重建受影响成绩 |
-
-## 5. 记录导入用例
-
-### 5.1 公开入口
-
-```python
-async def ingest_records(
-    user_id: int,
-    records: Sequence[utils.sync.LyraRecordV3],
-) -> RecordIngestResult:
-    ...
-```
-
-建议结果 DTO：
-
-```python
-@dataclass
-class RecordIngestResult:
-    report: utils.MaiChartAchDiffReport
-    unmatched_items: list[tuple[str, int]]
-    affected_count: int
-```
-
-### 5.2 单事务流程
-
-```text
-ingest_records
-  ├── 创建 session
-  ├── _insert_records(..., session=session)
-  ├── _aggregate_record_achievements(..., session=session)
-  ├── _update_achievements(..., session=session)
-  ├── _refresh_rating_cache(..., session=session)
-  └── commit
-```
-
-任一步骤失败时整个事务回滚，避免出现“原始记录已提交，但聚合成绩或 Rating 未更新”的中间状态。
-
-### 5.3 独立成绩更新
-
-`achievement.update_achievements` 继续作为独立公开用例存在，用于：
-
-- 旧版同步格式直接生成的成绩；
-- 不经过 `MaiRecord` 的成绩 provider；
-- 已经在调用方完成聚合的成绩输入。
-
-`record.ingest_records` 与 `achievement.update_achievements` 共享内部 `_update_achievements` 实现，但不能互相调用公开入口，以免嵌套创建 session。
-
-## 6. 列表查询迁移
-
-以下类只充当静态命名空间，应转换为普通函数：
-
-```text
-get_mdt_list.genre       -> query.list_maidata_by_genre
-get_mdt_list.version     -> query.list_maidata_by_version
-get_mct_list.level       -> query.list_charts_by_level
-get_mca_list.user        -> query.list_achievements_by_user
-get_mca_list.achievement -> query.list_achievements_by_rate
-get_mca_list.dxrating    -> query.list_achievements_by_dxrating
-```
-
-迁移要求：
-
-1. 保留现有筛选、排序、`allow_utage` 和成绩加载语义。
-2. 公开函数不接受 session。
-3. 数据库查询移动到接受 session 的内部函数。
-4. 在公开函数关闭 session 前转换为 DTO，不向调用方返回 ORM 对象。
-5. `get_mca_list.b50` 不作为列表查询继续公开，B50 统一走 `b50.get_b50_data`。
-
-## 7. 事务管理规则
-
-### 7.1 公开写方法模板
-
-```python
-async def public_write_use_case(...) -> Result:
-    async with create_session() as session:
-        try:
-            result = await _internal_write(..., session=session)
-            await session.commit()
-            return result
-        except Exception:
-            await session.rollback()
-            raise
-```
-
-### 7.2 公开读方法模板
-
-```python
-async def public_read_use_case(...) -> Result:
-    async with create_session() as session:
-        value = await _internal_read(..., session=session)
-        return _to_dto(value)
-```
-
-### 7.3 内部数据库方法模板
-
-```python
-async def _internal_write(
-    ...,
-    *,
-    session: AsyncSession,
-) -> Result:
-    ...
-```
-
-### 7.4 强制约束
-
-- 删除 `get_session = create_session` 别名，转为使用 ``。
-- 删除 `execute_func` 类。
-- 公开签名中不得出现 `session`。
-- 内部数据库方法不得使用 `session=None`。
-- 内部数据库方法不得创建新 session。
-- 内部数据库方法不得提交或回滚事务。
-- 公开方法不得调用另一个会创建 session 的公开方法；共同逻辑必须下沉为内部方法。
-- 网络请求不应长期占用数据库事务；必要时由公开用例分阶段管理多个短 session。
-
-## 8. 旧接口处置
-
-### 8.1 被新接口完整替代，删除旧公开接口
-
-| 旧接口 | 新接口 |
-|---|---|
-| `get_user_aimes` | `aime.list_for_user` |
-| `get_aime` | `aime.find` |
-| `get_aime_with_access4` | `aime.find_by_access4` |
-| `add_aime` | `aime.link` |
-| `unlink_aime` | `aime.unlink` |
-| `get_ma` | `catalog.search_maidata` |
-| `add_ma` | `alias.add_alias` |
-| `del_ma` | `alias.remove_alias` |
-| `get_mdt.id` | `catalog.get_maidata` |
-| `get_mdt.title` | `catalog.search_maidata` |
-| `get_b50` / `get_mca_list.b50` | `b50.get_b50_data` |
-
-### 8.2 降为内部实现
-
-| 当前接口 | 内部位置或包装入口 |
-|---|---|
-| `add_record_batch` | `_internal.record_repo._insert_records` |
-| `get_record_achs` | `_internal.record_repo._aggregate_record_achievements` |
-| `upd_ach_batch` | `_internal.achievement_repo._update_achievements` |
-| `add_ma_batch` | `_internal` 实现，由 `maintenance.alias.sync_aliases` 包装 |
-| `sync_mdt_list` | `_internal.catalog_repo` |
-| `set_mdt_version_batch` | `_internal.catalog_repo` |
-| `set_mct_level_batch` | `_internal.catalog_repo` |
-| 所有 `rfs_*` | `_internal.rating_refresh` |
-| `get_mu` / `check_mu` / `set_mu_username` | `_internal.user_repo` |
-| `get_last_sy_hash` | `_internal.sync_state._get_last_source_hash`，由 `achievement.is_source_current` 包装 |
-| `set_last_sy_hash` | `_internal.sync_state._set_last_source_hash`，只由 `achievement.update_achievements` 在同一事务调用 |
-| `normalize_readonly_sql` | `mcp_sql._normalize_readonly_sql` |
-
-### 8.3 无替代需求，删除
-
-- `set_mct_level`
-- `set_mct_version`
-- `add_mdt`
-- `add_mct`
-- `get_mca`
-- `set_mca`
-- `get_mu_from_tgid`
-
-列表查询方法不在删除范围内，按第 6 节迁移。
-
-## 9. `services/__init__.py`
-
-最终文件只保留模块导入和 `__all__`：
-
-```python
-from . import (
-    achievement,
-    aime,
-    alias,
-    archive,
-    b50,
-    catalog,
-    mcp_sql,
-    query,
-    record,
-    user,
-    websync,
-)
-from . import maintenance
-
-__all__ = [
-    "achievement",
-    "aime",
-    "alias",
-    "archive",
-    "b50",
-    "catalog",
-    "mcp_sql",
-    "query",
-    "record",
-    "user",
-    "websync",
-    "maintenance",
-]
-```
-
-禁止在 `__init__.py` 中继续定义事务辅助类、函数别名或重新导出全部业务函数。调用方统一通过模块命名空间调用：
-
-```python
-await services.record.ingest_records(...)
-await services.achievement.update_achievements(...)
-await services.query.list_maidata_by_version(...)
-await services.catalog.get_maidata(...)
-await services.maintenance.catalog.sync_song_library(...)
-```
-
-## 10. 分阶段迁移顺序
-
-### 阶段一：建立事务和内部层
-
-1. 创建 `_internal` 包。
-2. 将旧 CRUD 实现拆为强制接收 session 的内部函数。
-3. 为现有公开入口增加自行管理 session 的包装。
-4. 移除公开方法的 `session` 参数。
-5. 确保内部函数不 commit、rollback 或创建 session。
-
-### 阶段二：合并记录导入
-
-1. 实现 `RecordIngestResult`。
-2. 实现 `record.ingest_records` 单事务流水线。
-3. 修改 matcher 和 Web API 的 v0.3 调用。
-4. 实现 `maintenance.record.backfill_and_rebuild_achievements`。
-5. 将三个旧方法降为内部实现。
-
-### 阶段三：迁移列表查询
-
-1. 创建 `query.py`。
-2. 将静态方法逐个转换为普通函数。
-3. 保持原筛选及排序行为。
-4. 增加 ORM 到 DTO 的转换。
-5. 删除 `get_mdt_list`、`get_mct_list`、`get_mca_list` 类。
-
-### 阶段四：提升 refactoring 接口
-
-1. 将 `refactoring.catalog`、`alias`、`aime`、`b50`、`user`、`mcp_sql` 移至正式模块。
-2. 更新 matcher、Web API 和维护任务的调用路径。
-3. 删除被完整替代的旧公开入口。
-4. 删除 `services/refactoring`。
-
-### 阶段五：收紧导出
-
-1. 将维护入口移动到 `maintenance`。
-2. 完成 `__init__.py` 的模块化导出。
-3. 检查 services 包外是否仍有旧顶层函数调用。
-4. 删除 `get_session` 和 `execute_func`。
-5. 删除不再使用的旧模块和兼容代码。
-
-## 11. 验收标准
-
-重构完成时必须满足：
-
-1. services 包外没有代码传入或持有 `AsyncSession`。
-2. 所有公开方法签名均不包含 `session`。
-3. 所有内部数据库方法均要求 `session: AsyncSession`，且没有默认值。
-4. 内部数据库方法中不存在 `create_session`、`commit` 或 `rollback`。
-5. `record.ingest_records` 的记录、成绩及 Rating 更新处于同一事务。
-6. 列表筛选功能全部保留，且已由静态方法转换为普通函数。
-7. 公开方法不返回 ORM 模型。
-8. `services/__init__.py` 只包含 import 和 `__all__`。
-9. `services.refactoring` 已删除。
-10. 包外不存在旧顶层服务方法调用。
-11. SQLite 和 PostgreSQL 下的批量写入行为均通过测试。
-12. 现有 matcher、Web API、MCP 和维护任务行为保持一致。
-
-## 12. 保留函数的内部方法拆分
-
-本节规定每个最终保留的公开函数应如何拆分。命名可以在实现时微调，但事务边界和职责边界不得反向合并。
-
-### 12.1 `catalog`
-
-#### `get_maidata`
-
-```text
-get_maidata                         # 公开：创建只读 session、返回 DTO
-  ├── _get_maidata_orm             # DB：按 shortid 查询并预加载所需关联
-  └── _to_maidata_dto              # 纯函数：ORM -> utils.MaiData
-```
-
-内部签名建议：
-
-```python
-async def _get_maidata_orm(
-    shortid: int,
-    *,
-    qq: int | None,
-    server: ServerScope,
-    provider: str | None,
-    session: AsyncSession,
-) -> MaiData | None:
-    ...
-```
-
-查询加载选项由纯查询构造函数 `_maidata_load_options` 生成，不需要 session。
-
-#### `search_maidata`
-
-```text
-search_maidata                      # 公开：校验 mode、创建只读 session、返回 DTO 列表
-  ├── _search_maidata_orm           # DB：执行 title/name/blur 查询
-  │   ├── _build_search_filter      # 纯函数：构造 SQL 条件
-  │   └── _count_blur_results       # DB：模糊查询前计数
-  └── _to_maidata_dto              # 纯函数：转换并设置 matched alias
-```
-
-`smart` 回退逻辑属于公开用例编排，但所有查询都必须复用同一个 session。不得通过公开 `search_maidata` 递归调用自身。
-
-### 12.2 `query`
-
-列表查询保留现有业务语义，但去掉静态类。每个公开函数对应一个接收 session 的 ORM 查询函数：
-
-| 公开函数 | 内部数据库函数 | DTO 转换 |
+| 阶段 | 交付内容 | 完成条件 |
 |---|---|---|
-| `list_maidata_by_genre` | `_list_maidata_by_genre_orm` | `_to_maidata_dto_list` |
-| `list_maidata_by_version` | `_list_maidata_by_version_orm` | `_to_maidata_dto_list` |
-| `list_charts_by_level` | `_list_charts_by_level_orm` | `_to_maichart_dto_list` |
-| `list_achievements_by_user` | `_list_achievements_by_user_orm` | `_to_achievement_dto_list` |
-| `list_achievements_by_rate` | `_list_achievements_by_rate_orm` | `_to_achievement_dto_list` |
-| `list_achievements_by_dxrating` | `_list_achievements_by_dxrating_orm` | `_to_achievement_dto_list` |
+| AID-1 | 身份依赖清单、映射规则、只读预检与演练方案 | 本文完成静态审计。后续用预检工具在副本上产出差异清单 |
+| AID-2 | 七张表、领域对象、服务和入口共同切换到 AID，删除 QQ 列前持久化历史水鱼 ref | 停机迁移后通过第 8 节验收，同一发布不混用 QQ 与 AID |
+| 水鱼 OAuth（P0） | AID-2 入库验收后立即执行，先于 Provider 和 Cleanup | 复用已存 ref，首次授权和每次重新授权均用 `aid:` 现场计算，按第 7 节停用 Developer-Token |
+| Provider | 用户分服默认来源、查询与缓存一致性 | 单独迁移，默认来源切换不影响原始记录 |
+| Cleanup | 未游玩状态、旧兼容代码、过期文档 | 真实零分与未游玩可区分，回归通过 |
 
-可共享以下纯查询构造函数：
+保留当前 services 的模块划分、显式事务、整数达成率和谱面组合键。
+`ffc0da0` 仅参考身份归属，沿用当前 `MaiSync`、`MaiLxns` 和 `(shortid, difficulty)`。允许按阶段停机，不要求长期双写。
 
-- `_maidata_query_options(qq)`
-- `_chart_query_options(qq)`
-- `_achievement_query_options()`
-- `_normalize_numeric_range(value)`
+## 2. 根 AID 与当前访问身份
 
-不要将六种筛选压缩为一个接收大量可选参数的万能查询函数；它会削弱类型约束并产生难以验证的条件组合。
+业务行的 `aid` 指向拥有该行的根账号。平台账号通过 locales 的绑定访问某个根账号。绑定与解绑只改变指针，maib 不搬迁、合并或删除原账号的数据。业务字段统一用 `aid`，别名作者用 `create_by`。
 
-### 12.3 `alias`
-
-#### `add_alias`
-
-```text
-add_alias                           # 公开：创建事务、commit、处理完整性冲突
-  └── _add_alias                    # DB：检查曲目、检查重复、插入别名
-      └── _song_exists              # DB：共享曲目存在性查询
-```
-
-#### `remove_alias`
-
-```text
-remove_alias                        # 公开：创建事务并 commit
-  └── _remove_alias                 # DB：检查曲目、别名和所有权，然后删除
-      └── _song_exists              # DB：共享查询
-```
-
-并发插入建议使用数据库冲突语句或 savepoint。内部函数不得调用 `session.rollback()` 回滚公开方法拥有的整个事务。
-
-### 12.4 `achievement`
-
-#### `is_source_current`
-
-```text
-is_source_current                   # 公开：创建只读 session
-  └── _get_last_source_hash         # DB：读取用户指定来源的最后成功哈希
-```
-
-初期可只支持 DivingFish；内部接口应保留 `source` 参数，避免继续增加特定 provider 字段访问函数。
-
-#### `update_achievements`
-
-建议签名：
-
-```python
-async def update_achievements(
-    user_id: int,
-    achievements: Sequence[utils.MaiChartAch],
-    *,
-    source: str | None = None,
-    source_hash: str | None = None,
-) -> utils.MaiChartAchDiffReport:
-    ...
-```
-
-```text
-update_achievements                 # 公开：创建事务并 commit
-  ├── _update_achievements          # DB：加载并插入/合并成绩
-  │   ├── _normalize_achievement    # 纯函数
-  │   ├── _deduplicate_achievements # 纯函数
-  │   ├── _load_chart_map           # DB
-  │   ├── _load_achievement_map     # DB
-  │   ├── _build_diff               # 纯函数
-  │   └── _apply_merged_achievement # 纯函数/ORM 赋值
-  ├── _refresh_user_chart_ratings   # DB：刷新受影响谱面及用户汇总缓存
-  └── _set_last_source_hash         # DB：仅在整个更新成功时写入来源哈希
-```
-
-当传入 `source_hash` 时，哈希写入必须与成绩更新同事务提交。由此删除独立公开的 `set_last_sy_hash`。
-
-### 12.5 `record`
-
-#### `ingest_records`
-
-```text
-ingest_records                      # 公开：拥有整个导入事务
-  ├── _insert_records               # DB：批量插入原始记录并返回受影响键
-  │   ├── _resolve_record_shortid   # DB：同事务内按 title/cabinet 解析 shortid
-  │   └── _build_record_rows        # 纯函数：构造批量写入数据
-  ├── _aggregate_record_achievements# DB：聚合受影响键的历史最佳成绩
-  │   └── _merge_record_achievement # 纯函数
-  ├── _update_achievements          # DB：复用 achievement 内部实现
-  └── _refresh_user_chart_ratings   # DB：由成绩内部实现触发，不重复刷新
-```
-
-`_insert_records` 和 `_aggregate_record_achievements` 不再单独公开。公开结果只包含报告、未匹配项目和受影响数量，不暴露 `_RecordKey`。
-
-### 12.6 `b50`
-
-#### `get_b50_data`
-
-```text
-get_b50_data                        # 公开：校验 scope、创建只读 session、组装 B50Data
-  ├── _get_user_for_b50             # DB：读取更新时间数据
-  ├── _select_b50_entries           # DB：分别查询 b35/b15
-  ├── _build_b50_entry              # 纯函数：成绩 ORM -> 曲目 DTO 条目
-  └── _format_update_at             # 纯函数
-```
-
-`_select_b50_entries` 使用 `target: Literal["b35", "b15"]` 即可，不再保留旧 `get_mca_list.b50` 公开入口。
-
-### 12.7 `user`
-
-#### `get_or_create_from_qq`
-
-```text
-get_or_create_from_qq               # 公开：分阶段管理短事务和网络请求
-  ├── _get_or_create_user           # DB：读取或创建用户
-  ├── _fetch_default_username       # 外部网络调用，不持有 DB 事务
-  ├── _set_username                 # DB：第二个短事务更新用户名
-  └── _to_user_dto                  # 纯函数
-```
-
-不得在等待 DivingFish 网络响应时保持数据库事务。
-
-#### `get_or_create_from_telegram`
-
-```text
-get_or_create_from_telegram         # 公开：自行完成完整编排
-  ├── _get_qq_from_telegram         # DB
-  ├── _get_or_create_user           # DB：与 QQ 入口共享
-  ├── _fetch_default_username       # 网络调用
-  ├── _set_username                 # DB
-  └── _to_user_dto                  # 纯函数
-```
-
-为避免公开方法嵌套创建 session，该方法不直接调用公开的 `get_or_create_from_qq`；允许复用内部函数，公开编排代码可少量重复。
-
-#### `get_qq_from_telegram`
-
-```text
-get_qq_from_telegram                # 公开：只读 session
-  └── _get_qq_from_telegram         # DB：返回 int | None
-```
-
-#### `link_telegram` / `unlink_telegram`
-
-```text
-link_telegram                       # 公开：事务入口
-  └── _link_telegram                # DB：校验用户及绑定冲突并写入
-
-unlink_telegram                     # 公开：事务入口
-  └── _unlink_telegram              # DB：清除绑定
-```
-
-新的内部实现应明确处理目标用户不存在、Telegram 已绑定其他 QQ 等情况，不能继续静默不更新。
-
-### 12.8 `aime`
-
-| 公开函数 | 内部数据库函数 | 纯函数/共享函数 |
+| 场景 | 取值依据 | 使用位置 |
 |---|---|---|
-| `link` | `_link_aime` | `_normalize_access`、`_raise_linked` |
-| `unlink` | `_unlink_aime` | `_normalize_access` |
-| `find` | `_find_aime` | `_normalize_access`、`_to_aime_found_info` |
-| `find_by_access4` | `_find_aime_by_access4` | `_normalize_access4`、`_to_aime_found_info` |
-| `list_for_user` | `_list_aimes_for_user` | `_to_aime_info` |
+| 首次迁移旧 QQ 数据 | QQ 对应的 `locales_platform_binding.created_aid` | 一次性历史回填 |
+| 当前请求 | `await get_aid(bot, event)` 得到当前 `binding.aid` | 本人查询、写入和权限校验 |
+| 指定平台用户 | 按目标平台与用户 ID 解析当前绑定 | 查他人歌曲、列表、B50 |
+| 从 AID 获取可用 QQ | `await find_user_id(aid, "onebot v11")`，结果为字符串或空 | QQ 头像等平台请求 |
+| 在线同步 | 认证成功的 `MaiSync.aid` | 配对、上传及后台任务 |
 
-`link` 的并发插入冲突必须使用 savepoint 或数据库 upsert 处理。不得在 `_link_aime` 中执行整个 session 的 rollback 后再查询。
+例如 QQ 的原始账号为 1001，Telegram 的原始账号为 1002。Telegram 绑定至 1001 后，两端都访问 1001。此时新增的成绩归 1001。解绑后 Telegram 恢复访问 1002，包含原有成绩。反向绑定也要测试，若 **QQ 当前指向 1002**，旧 QQ 数据仍回填至 1001，当前请求访问 1002。
 
-### 12.9 `websync`
+### 2.1 locales 接入约束
 
-#### `create_pairing_code`
+- 本地锁定版本按 `bot.adapter.get_name().strip().lower()` 规范化平台名，当前为 `onebot v11` 和 `telegram`。用户 ID 按字符串匹配。上线前核对实际平台取值，不能把同号 QQ 和 Telegram 当作同一人。
+- `get_aid(platform, user_id)` 和事件重载均会按需创建账号。只读预检不能调用。当前公开 API 没有直接返回 `created_aid` 的接口，迁移使用版本固定的只读绑定快照，运行时使用 locales 公开接口。
+- `(platform, user_id)` 和 `(aid, platform)` 各自唯一。解绑恢复 `created_aid`。不按绑定顺序推断历史所有者，也不递归追踪其他平台。
+- 明确区分 `actor_aid` 与 `target_aid`。指定目标仅用于已有查询能力，不能替代操作者取得配对、删别名或解绑卡片的权限。显式目标解析失败时不回退到本人。查询陌生目标若要求无副作用，需先补 locales 只读解析接口。
+- 建议由 matcher 的身份适配函数接收 Bot/Event，业务服务只接收 AID。无 QQ 也能创建用户、查看已有成绩和使用 Aime。头像使用默认图。水鱼授权与同步按第 7 节处理。
 
-```text
-create_pairing_code                 # 公开：限制 TTL、事务入口
-  ├── _get_or_create_user           # DB：复用 user repo
-  ├── _issue_pairing_code           # DB：生成唯一哈希并覆盖用户旧记录
-  ├── _generate_pairing_secret      # 纯函数/随机源
-  └── _hash_text                    # 纯函数
-```
+## 3. 数据模型与约束
 
-#### `exchange_pairing_code`
+以 [ORM 定义](_models.py) 和 [领域对象](../utils/models.py) 为准。AID 与 locales 的 Integer 对齐，由 locales 分配。maib 的 AID 主键显式禁用自增。初期按逻辑引用校验账号存在性，跨插件外键留待确认数据库部署和迁移顺序后决定。
 
-```text
-exchange_pairing_code               # 公开：规范化输入、事务入口
-  ├── _consume_pairing_code         # DB：校验并标记配对码已使用
-  ├── _revoke_user_tokens           # DB
-  ├── _generate_access_token        # 纯函数/随机源
-  └── _hash_text                    # 纯函数
-```
+| 表 | 现状 | AID-2 目标 |
+|---|---|---|
+| `maib_maiusers` | `qq` 主键，`tg` 可空唯一 | `aid` 主键，按第 7.2 节用 `diving_fish_ref` 替换 `diving_fish_sub`，核对回填和旧绑定后移除 `qq`、`tg`，保留资料、牌子及分服统计 |
+| `maib_maichartachs` | `qq` 可空 | 已持久化成绩要求有效 `aid`，唯一键为 `(shortid, difficulty, aid, server, provider)` |
+| `maib_mairecords` | `qq` 索引，`hash` 唯一 | `aid` 非空并建索引，重建去重值，保留尚未匹配的空 `shortid` |
+| `maib_maisync` | `qq` 唯一 | `aid` 非空唯一，保持每账号一条配对记录及撤销状态 |
+| `maib_mailxns` | `qq` 主键 | `aid` 主键，保留授权状态、范围、到期与更新时间 |
+| `maib_maimes` | `access` 主键，`qq` 可空 | `access` 不变，`aid` 可空并建索引，空值仍表示未绑定 |
+| `maib_maialiases` | `create_qq` 与可空 `create_by` | 回填 `create_by`，新增非空 `provider`，保留 `(shortid, name)` 唯一 |
 
-为防止并发重复兑换，`_consume_pairing_code` 应使用条件更新或行锁，而不是简单“先查再改”。
+### 3.1 别名来源
 
-#### `authenticate_access_token`
+| 旧值 | 目标 `create_by` | 目标 `provider` |
+|---|---|---|
+| 有效正数 QQ | 对应根 AID | `user` |
+| `-101` | NULL | `yuzuchan` |
+| `-102` | NULL | `lxns` |
+| 空值或其他非正数，且无已知作者 | NULL | `unknown`，计入审计 |
 
-```text
-authenticate_access_token           # 公开：规范化 token、事务入口
-  └── _authenticate_access_token     # DB：验证 token 并更新 last_used_at
-```
+先检查已有 `create_by`。有效且与映射一致时保留。只有有效作者而无 QQ 时核实来源。作者冲突、无效 AID、正数 QQ 未映射均列为阻断项。系统来源不注册虚拟账号。普通用户只能删除 `provider == "user" and create_by == actor_aid` 的记录。批量导入同名别名仍跳过，不能覆盖现有作者。ShortID 重映射同时保留作者与来源。
 
-该方法虽然以查询为主，但会更新最后使用时间，因此属于写事务。
+## 4. 调用点迁移清单
 
-### 12.10 `archive`
+以下为目标接口和改动范围。未标目录的文件默认位于 `services/`，同组的 `info.py`、`info_list.py` 位于 `matcher/`。继续由公开服务管理事务，内部方法复用调用方 session。按业务链路提交，在同一次 AID-2 发布中启用。
 
-#### `update_telegram_file_id`
+| 文件或入口 | 需要完成的改动 |
+|---|---|
+| [matcher/context.py](../matcher/context.py)、`info.py`、`info_list.py` | 统一解析本人、提及和文本目标，先区分平台再解析 AID。保留现有目标优先级，双服、Grid、B50 共用解析结果 |
+| [user.py](user.py) | 用 `get_or_create(*, aid)` 收口两个平台入口。删除 `get_qq_from_telegram`。创建用户不依赖水鱼网络请求，`get_diving_fish_check_at` 按 AID 查询 |
+| `utils/models.py`、`_models.py` | 修改 MaiUser、MaiChartAch、MaiRecord、MaiAlias 与转换、复制、合并逻辑。无用户的谱面展示可用 `aid=None`，落库前校验归属 |
+| `_catalog.py`、`catalog.py`、`query.py` | 成绩预加载及过滤用目标 AID，未指定用户的纯曲库查询不加载用户成绩。保留单服和 ALL 的分服过滤 |
+| `b50.py`、`_refresh.py` | 读取、锁定、刷新同一 AID 的统计。核对缓存更新时间、B35/B15 分界、双服和特殊查询 |
+| [matcher/sync.py](../matcher/sync.py)、`utils/sync.py` | 区分平台消息 ID、水鱼授权主体和写入 AID。Legacy、V3、水鱼解析不可将外部 `user_id` 当作 AID |
+| [achievement.py](achievement.py)、[_record.py](_record.py) | 修改 `check_diving_fish`、`update_achievements`、`ingest_records`、批量插入和聚合。由可信入口确定 AID，再生成记录 hash。一个批次只能属于同一用户 |
+| `maintenance/record.py`、`maintenance/id_mapping.py` | 按 AID、服务器、来源分组回填。谱面重映射不可跨用户或跨来源合并，重算受影响统计 |
+| `matcher/alias.py`、`alias.py`、`maintenance/alias.py`、`fetch.py` | 用户新增、删除按操作者 AID。自动导入改为 `sync_aliases(..., provider=...)`，去掉负 QQ |
+| `matcher/maime.py`、`aime.py` | 替换 `_resolve_qq`、所有权比较、条件更新、返回字典及列表。检查拾卡提示 `Target QQ`，无公开联系方式时使用通用提示，不展示内部 AID |
+| [websync.py](websync.py)、[web_api/__init__.py](../web_api/__init__.py) | 覆盖配对创建、交换、认证、撤销和内部后缀为 2 的函数。后台任务传认证得到的 AID，忽略上传内容中的身份。保持外部响应格式 |
+| `debug/public_data.py`、`debug/user_header.py`、本地化文本 | 调整样例构造、错误提示和参数名，检查无 QQ 用户的消息与绘图 |
 
-```text
-update_telegram_file_id             # 公开：校验 kind、事务入口
-  └── _update_telegram_file_id       # DB：执行目标缓存列更新
-```
+QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使用平台参数。不能全局替换 `qq` 或 `user_id`。水鱼授权归根 AID，切换后按已保存的 `diving_fish_ref` 换票。
 
-用 `kind: Literal["adx", "zip"]` 替代语义不明确的 `endname`。
+## 5. AID-1 只读预检
 
-### 12.11 `mcp_sql`
+建议下一项交付为独立预检工具。读取与目标部署一致的数据库副本及同一时点的 locales 快照，输出汇总、受限映射文件和异常清单。工具不启动机器人、不执行 DDL、不调用会建号的 API。
 
-#### `sql_query`
+1. 记录两个插件的版本、实际迁移头、方言、时区和快照标识。核对七表字段、索引和约束，特别检查是否已运行 [835a2b88c9d1](../migrations/835a2b88c9d1_.py)。
+2. 取六张业务表中全部非空 QQ 和别名正数 `create_qq` 的并集。单独统计空值、零、负值及仅出现在子表中的账号。只扫描用户表会漏掉部分作者与历史记录。
+3. 用 `platform = 'onebot v11'` 与 `user_id = str(qq)` 匹配绑定。输出 `qq, created_aid, current_aid, status, affected_rows_by_table`。检查两个 AID 均存在于 `locales_user_account`。当前指针不同本身允许，单独列出。
+4. 对旧 `MaiUser.tg` 按 `telegram` 查当前指针，与旧 QQ 所属根及当前指针对照。缺失或访问关系将改变时列出受影响账号，切换前明确处置。保留 locales 现有绑定，禁止根据旧 tg 字段静默重绑。
+5. 预演七表新键和第 6 节去重值。分表输出原行数、可迁移数、合法空值数、异常数、目标唯一键冲突数。统计按行互斥，冲突另计。日志不输出授权凭据、配对码、完整卡号。映射与异常明细不提交 Git。
+6. 核实水鱼迁移应用的 `client_id`，按第 7.3 节预演历史 QQ ref 回填。按根 AID 核对应填数、已保存数、缺口和跨根冲突。无需客户端密钥，不调用水鱼，不记录完整摘要。
 
-```text
-sql_query                           # 公开：规范化 SQL、创建只读事务、序列化结果
-  ├── _normalize_readonly_sql       # 纯函数：解析、验证、表名映射和 LIMIT
-  ├── _execute_readonly_sql         # DB：设置超时并执行 SQL
-  └── _json_safe                    # 纯函数：结果序列化
-```
+| 情况 | 处置 |
+|---|---|
+| 找不到 QQ 绑定 | 预检报告缺口。单独补建阶段通过 locales 为确认的有效账号建号，重新导出并复核快照 |
+| 目标根缺失、多个 QQ 意外归到同一根、目标唯一键重复 | 阻止切换，按原行定位，禁止自动取最大值或覆盖 |
+| 成绩 QQ 为空或非法、业务记录无可证明的所有者 | 保留原数据并报告，明确处置前不得收紧约束 |
+| 合法未绑定 Aime、系统别名、未知别名 | 分别按第 3 节处理，不参与建号 |
+| 仅在子表出现的有效身份 | 使用同一映射，列出缺失资料。需补建的用户按默认值创建，单独核算新增数 |
 
-`_normalize_readonly_sql` 不再进入 `__all__`。`ReadOnlySqlError` 仍作为 `sql_query` 的公开错误类型保留。
+## 6. AID-2 停机切换
 
-### 12.12 `maintenance.catalog`
+### 6.1 历史记录去重
 
-#### `sync_song_library`
+[MaiRecord.hash](../utils/models.py) 将 QQ 纳入去重值，写入路径依赖唯一索引。新版本将输入中的 `"qq": old_qq` 替换为 `"aid": root_aid`。迁移中冻结同版规范，避免将来导入已修改的业务模型。
 
-```text
-sync_song_library                   # 公开维护入口：事务入口
-  ├── _map_song_dtos_to_orm         # 纯函数
-  └── _upsert_song_library          # DB：更新曲目及谱面
-      ├── _load_existing_songs      # DB
-      ├── _apply_song_fields        # 纯函数/ORM 赋值
-      └── _merge_song_charts        # 纯函数/ORM 关系更新
-```
+- 保留 `title.strip()`、`cabinet.upper()`、`difficulty`、`category`、服务器值、`provider.strip()`、整数 achievement、dxscore、combo、sync 和 `int(play_at.timestamp())`。保持当前排序序列化及摘要格式，不纳入可回填的 shortid。
+- 先用旧规则复算比对样本。遇到无时区时间，按实际历史入库环境核实秒值，参考 [148198073f8e](../migrations/148198073f8e_.py)。旧值不一致时先定位格式或时区差异。
+- 在暂存列或新表中分批生成新值，用数据库唯一性检查定位重复行。保留源行 ID 便于核对。相同文件重放测试使用固定游玩时间，另测缺少时间时以提交时间兜底的行为。
 
-#### `apply_cn_metadata`
+### 6.2 发布与回退
 
-```text
-apply_cn_metadata                   # 公开维护入口：单事务
-  ├── _normalize_level_updates      # 纯函数
-  ├── _update_song_versions         # DB：批量更新 version_cn
-  ├── _update_chart_levels          # DB：批量更新 lv_cn
-  └── _refresh_chart_ratings        # DB：刷新受影响成绩和用户缓存
-```
+1. 在副本演练并记录耗时。新建 Alembic revision，按实施时实际 head 接续，不改写已发布迁移。SQLite 验证批量重建表，PostgreSQL 验证约束、索引及事务行为。
+2. 停止 matcher、上传、维护任务及其他写入，排空后台任务。冻结绑定变更，备份 maib、locales、旧代码版本和迁移头，验证可恢复。
+3. 完成受控补建后重新预检。固定最终映射并核对快照，避免 Alembic 中实时调用 locales。阻断项未清零或快照已变化时停止。
+4. 使用独立新列或影子表回填，避免 QQ 与 AID 数值交叉时原地更新主键冲突。按第 3 节重建约束、索引及别名来源，按第 6.1 节更新记录。核对通过后再移除旧列。
+   **删除 QQ 列前**，用迁移应用的 `client_id` 和历史 QQ 原值计算 ref，写入 `created_aid` 对应用户的 `diving_fish_ref`。禁止用当前绑定替代历史映射。重跑只补空值，保留已有 ref。逐根核对新增摘要、已有值和归属，有历史 QQ 的用户仍缺 ref 或存在归属冲突时停止删列。
+5. 部署对应代码，检查所有者、记录去重、授权归属与统计，执行第 8 节冒烟测试后恢复写入。保留迁移前后的审计结果。
+6. 放量前失败时保持停写，按同一恢复点还原受影响数据库与旧代码。重新开放后如已有新增数据，先保全增量并制定回放方案。仅靠 AID 无法重建旧 tg 绑定及原始 QQ，不能假定简单降级可逆。
 
-#### `apply_fit_levels`
+建议已有 MaiSync 和落雪授权仍归原根，保留有效期与撤销状态。绑定切换不把已签发的设备凭据转给新根。上线前单独确认存量凭据是否要求重新认证。
 
-```text
-apply_fit_levels                    # 公开维护入口：事务入口
-  ├── _normalize_level_updates      # 纯函数
-  └── _update_chart_levels          # DB：指定 SLevelSource.FIT
-```
+## 7. 水鱼 OAuth 切换（AID 入库后的第一优先级）
 
-拟合定数目前不参与正式 JP/CN Rating 计算，因此不触发 Rating 刷新；若未来计算规则改变，再显式加入。
+按[水鱼官方迁移文档第 2.1、5.1 和 5.4 节](https://maimai.diving-fish.com/manual/docs/developer/oauth-migration)，Developer-Token 旧端点与 `subject=qq:` 于 **2027 年 1 月 1 日 00:00（UTC+8）** 停用。由历史 QQ 算出的 `ref:` 长期有效。使用原开发者账号迁移得到的应用，复用迁移窗口内已补齐的授权。公开曲库和拟合定数继续使用 `music_data`、`chart_stats`。
 
-#### `has_song_library`
+### 7.1 交付顺序
 
-```text
-has_song_library                    # 公开维护入口：只读 session
-  └── _has_song_library             # DB：执行 exists/limit 查询
-```
+1. **立即解除建档依赖。** [user.py](user.py) 创建用户时停止调用 `dev_player_records`，缺昵称使用本地默认展示名。验证无凭据、网络失败也能建档和绑定 Aime。同步准备授权客户端、模拟响应和停用旧请求的独立开关。
+2. **AID 入库后立即用已持久化的 ref 接通本人同步。** 用近期通过旧接口查询过的已知授权用户验证 QQ ref 命中，再验证 `sytb` 的未授权、授权后重试和重复同步，最后接入 [info.py](../matcher/info.py)、[info_list.py](../matcher/info_list.py) 的自动刷新。
+3. **截止前切断旧请求。** 若 AID 或新授权尚未通过验收，先停用旧在线同步，主动同步明确提示暂不可用，查歌、Grid 和 B50 继续用本地成绩。不得把失败报告成零更新。回退版本也应禁用旧接口。确认无调用后移除两个 `dev_player_record(s)` 方法、[请求工具](../network/tool.py) 的 Developer-Token 注入和旧配置引用。
 
-### 12.13 `maintenance.alias`
+### 7.2 用 ref 替换 sub
 
-#### `sync_aliases`
+在 AID-2 的 Alembic 迁移中为 `maib_maiusers` 新增 `diving_fish_ref CHAR(64) NULL UNIQUE`，按第 6.2 节完成回填后再删除 QQ 列。无历史 QQ 且无已有 ref 的用户保留 NULL。旧 `diving_fish_sub` 预留方案判定已无意义，完全使用 `ref:` 数据代替即可。
 
-```text
-sync_aliases                        # 公开维护入口：事务入口
-  ├── _normalize_alias_rows         # 纯函数：去重、清理空别名
-  ├── _load_existing_song_ids       # DB：过滤不存在曲目
-  └── _insert_aliases_ignore_conflict # DB：按方言批量 upsert
-```
+持久化保存 64 位小写十六进制摘要，不带 `ref:`。历史回填无需换票，非空仅表示已知引用，授权是否有效由水鱼确认。删除 QQ 列、重启、绑定、解绑、换绑和令牌过期均不清除或重算已存 ref。一个 ref 最多归属一个根 AID，无需 `AID_REF` 标记。运行时仅授权服务读取该列，普通用户资料、消息和日志不暴露摘要。
 
-该接口保留 `source` 或 `creator_id` 参数，以区分 YuzuChaN、LXNS 等维护来源；不复用面向用户权限校验的 `alias.add_alias`。
+### 7.3 复用存量授权与重新授权
 
-### 12.14 `maintenance.id_mapping`
+统一按 `sha256(UTF8(client_id + ":" + external_id)).hexdigest()` 计算。历史 QQ 使用旧接口实际传入的原值，不加前缀。新授权使用 `external_id = f"aid:{aid}"`，例如 QQ 123 与 AID 123 的摘要输入分别为 `<client_id>:123` 和 `<client_id>:aid:123`。
 
-#### `get_pending_mappings`
+| 当前状态 | 换票与持久化规则 |
+|---|---|
+| 正常同步，已有 ref | 直接使用数据库 ref 换票，不查询 QQ。成功即沿用。自动刷新遇到 `consent_required` 时停止在线同步 |
+| 本人主动同步，ref 为空或已存 ref 返回 `consent_required` | 用当前根 AID 计算 AID ref。若该摘要刚刚换票并返回 `consent_required`，直接进入设备授权。否则用它尝试恢复已有授权，成功后写回，返回 `consent_required` 时进入设备授权 |
+| 首次授权或任何一次重新授权 | 每次发起设备授权时都从本人当前根 AID 现场计算 `aid:` 摘要，即使与已存值相同也执行。记录本次根 AID、预期旧值和新 ref，暂时保留数据库旧值 |
+| 本人完成授权后重试 `sytb` | 确认当前根与发起时一致，绕过旧令牌缓存，用本次新 ref 重新换票。成功后写回新 ref 并清理旧令牌缓存。新旧摘要相同也执行完整流程 |
 
-```text
-get_pending_mappings                # 公开维护入口：只读 session
-  └── _get_pending_mappings         # DB
-```
+按根 `aid` 和预期旧 ref 原子更新，旧值为空时用 `IS NULL`。并发更新后重读，仅接受同根同值。根已改变、引用已归其他根或出现不同写入结果时停止写入并报告冲突。取消、超时或换票失败均保留原值。网络错误、应用凭据异常、权限不足或限流均不得触发重新授权。若已知存量用户普遍未命中，先检查应用和摘要输入。
 
-#### `resolve_mapping`
+### 7.4 授权请求
 
-```text
-resolve_mapping                     # 公开维护入口：单映射事务
-  └── _resolve_mapping              # DB：总体编排
-      ├── _load_mapping_source      # DB
-      ├── _load_mapping_target      # DB
-      ├── _copy_song_to_target      # DB/ORM：目标不存在
-      ├── _merge_song_into_target   # DB/ORM：目标存在
-      ├── _merge_achievement        # 纯函数/ORM 赋值
-      └── _delete_mapping_rule      # DB
-```
+在 [diving_fish.py](../network/diving_fish.py) 使用现有异步 HTTP 客户端，参照本地 `temp/水鱼sample.py`。沿用迁移应用的 `DIVING_FISH_CLIENT_ID` 与 `DIVING_FISH_CLIENT_SECRET`，客户端凭据只在服务端使用。
 
-每一条映射独立提交，避免一个坏映射回滚整批维护任务。内部删除不能再吞掉所有异常；预期的不存在情况应显式判断，其他数据库异常必须向上传播。
+| 步骤 | 请求与结果 |
+|---|---|
+| 代用户取令牌 | 表单 POST `https://auth.diving-fish.com/oauth/token`，传客户端 ID、密钥、`scope=prober.records.read`、`grant_type=urn:diving-fish:params:oauth:grant-type:on-behalf-of`、`subject=ref:<subject_ref>` |
+| 需要用户同意 | 仅当 AID ref 换票返回 HTTP 400 且 `error=consent_required`，由本人主动发起表单 POST `/oauth/device_authorization`。同一授权域名、客户端与 scope，`subject_ref` 填本次现场计算的 AID 摘要（不带 `ref:`），另传脱敏 `binding_label`。仅私下发送 `verification_uri_complete`，提示完成后重试 `sytb` |
+| 获取成绩 | GET `https://www.diving-fish.com/api/maimaidxprober/player/records`，使用 `Authorization: Bearer <access_token>`，不附带 QQ。验证 `records` 结构后沿用整数转换、来源 `diving-fish`、去重与 Rating 刷新 |
 
-### 12.15 `maintenance.record`
+示例通过再次代取令牌确认授权，未要求回调、设备轮询或存储 refresh token。按客户端和主体隔离内存缓存，依据 `expires_in` 提前 30 秒失效。同一主体的并发换取应合并。授权、取令牌和拉取成绩均在数据库事务外完成。
 
-#### `backfill_and_rebuild_achievements`
+### 7.5 失败处理与验收
 
-```text
-backfill_and_rebuild_achievements   # 公开维护入口
-  ├── _backfill_record_shortids     # DB：回填并按用户返回受影响键
-  ├── _aggregate_record_achievements# DB：复用 record repo
-  ├── _update_achievements          # DB：复用 achievement repo
-  └── _refresh_user_chart_ratings   # DB：由成绩更新触发
-```
+- [ ] 删除 QQ 列并重启后，存量有效授权直接用数据库 ref 换票，无需重新授权。历史 QQ ref 需要同意时，本人可恢复同根已有 AID 授权。新用户及纯 Telegram 用户均用 `aid:` 建立授权。
+- [ ] 分别验证历史 QQ ref 失效后改用 AID ref、AID ref 再次失效后重新授权。两次均现场重算、重新换票并写回。取消、超时和换票失败保留旧值。
+- [ ] 同号 QQ 与 AID 生成不同摘要。换绑后新根不能继承原根引用。授权期间切换根、并发首次授权和并发重新授权均不得串号或覆盖冲突值。
+- [ ] [同步入口](../matcher/sync.py) 区分未授权、无变化、限流和网络失败。保留 HTTP 状态与 OAuth 错误码，避免通用 JSON 包装丢失错误语义。401 只清理该主体缓存，下次重新换取。429 提示限流并遵守服务端重试时间。
+- [ ] 自动查询遇到未授权时只展示本地数据。群内、代查和后台刷新均不生成或公开授权链接。日志不得包含密钥、令牌、完整验证链接或授权响应正文。
+- [ ] 失败不覆盖旧成绩、成功哈希或检查时间。核对成功响应包含完整成绩列表，重复同步无重复记录。若授权对应的水鱼账号发生变化，先阻止不同账号的成绩静默合并。
+- [ ] 验证纯 Telegram 用户、两个平台指向同一 AID、解绑恢复原根、令牌失效及并发同步。移除旧凭据后验证建档、本地查询、曲库维护、JP 导入均可独立运行。
 
-数据量较小时可以使用一个事务。若历史记录量可能很大，公开方法应按用户或固定批次分别创建短事务；批次边界由公开维护用例管理，内部函数仍不得 commit。
+### 7.6 后续 Provider 与 Cleanup
 
-## 13. 内部复用关系
+在独立 revision 中为 ORM 和 utils 的 MaiUser 增加 `jp_default_provider`、`cn_default_provider`。初始值沿用 [历史默认值](../utils/constants.py) 的 JP `lyrasync-oto`、CN `diving-fish`。别名来源、乐曲来源、成绩来源分别管理。
 
-为避免新分包再次产生循环导入，内部依赖方向固定为：
+- 查询显式来源优先，其次按目标 AID 的分服配置。ALL 分别解析两服。建议选定来源无记录时呈现未游玩，不隐式跨来源。仅特殊计算显式合并，结果不写回原成绩或标准 B50。
+- 导入以实际协议来源为准。当前 `utils/sync.py` 按记录解析服务器，而 `achievement.ingest_records` 固定聚合 JP。接入多来源前明确协议范围，若仅支持 JP 则在写入前拒绝其他服，否则按 `(aid, server, provider)` 分组聚合。
+- 同步调整 `_catalog.py`、`query.py`、`b50.py`、`_refresh.py` 及 `LMaiB50AllData.providers`。切换默认来源时在同一事务内刷新或失效对应服统计。非默认来源及特殊分界查询不得覆盖标准缓存。
+- 保留按服一个成绩槽位的展示模型，查询层保证每服只返回选定来源。特殊计算单独获取多来源数据。Cleanup 再统一替换 `-1_000_000` 哨兵及绘图分支，保留真实零分。
 
-```text
-公开业务模块 / maintenance
-        ↓
-_internal.record_repo
-        ↓
-_internal.achievement_repo
-        ↓
-_internal.rating_refresh
-        ↓
-_internal.catalog_repo / user_repo / sync_state
-        ↓
-models
-```
+## 8. 验收清单
 
-约束：
-
-1. `_internal` 不导入公开业务模块。
-2. 公开模块之间不通过对方的公开函数复用数据库逻辑。
-3. 共享数据库逻辑下沉到 `_internal`。
-4. 共享纯函数可放在最贴近业务的模块，不必全部集中到通用 `utils.py`。
-5. `maintenance` 可以依赖 `_internal`，但稳定业务模块不依赖 `maintenance`。
+- [ ] 预检重复执行不新增 locales 账号。七表行数与来源分布可对账，补建数单列，所有阻断项清零。
+- [ ] 删列前核对历史 QQ 对应根的水鱼 ref 全部入库，重跑不覆盖已有值。删列并重启后按根读取，摘要与删列前一致。在线换票及重新授权按第 7.5 节验收。
+- [ ] 同一数字的 QQ、Telegram 分别解析。双向绑定、解绑前后，原数据保持原根，新写入归操作时当前根。
+- [ ] 纯 Telegram 用户可建档。缺 QQ 时跳过依赖 QQ 的功能，仍可查本人成绩。查询他人不授予其写权限。
+- [ ] 不同用户、服务器、provider 的同谱面成绩隔离。固定样本下 B50、Grid、双服 info 和 Rating 汇总与迁移前一致。
+- [ ] 同一历史文件再次上传不增加重复记录。未匹配记录后续回填、ShortID 重映射和缓存刷新仍归正确用户。
+- [ ] 用户别名仅本人可删。两类系统来源、未知来源、重名导入及已有作者冲突覆盖测试。
+- [ ] Aime 未绑定状态保持，其他 AID 无法解绑。配对重发、过期、撤销和后台上传验证通过，落雪授权不串号。
+- [ ] 从 services 到 matcher、Web API、维护任务和调试样例逐项复查 QQ 残留，确认保留项均为平台语义。
+- [ ] SQLite 与 PostgreSQL 副本完成升级及恢复演练。Provider 阶段另测切换单服来源、无记录、非默认查询和特殊合并。
