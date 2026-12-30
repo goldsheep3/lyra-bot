@@ -104,6 +104,11 @@ sync:
     脚本安装链接：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     脚本中需要设置的远程地址：https://lyra-ciane.icu
   sy:
+    need_consent: "国服成绩未刷新，请由玩家本人发送 sytb 完成水鱼授权。"
+    auth_failed: "水鱼认证失败，请由玩家本人发送 sytb 重试。"
+    rate_limited: "水鱼请求已限流，请在 {seconds} 秒后重试。"
+    unavailable: "水鱼同步暂时失败，当前仅显示本地数据。"
+    conflict: "水鱼账号或绑定有变，请由玩家本人核对账号后发送 sytb。"
     synced: "小梨从水鱼查分器获取到最新成绩啦！"
     syncing: "小梨正在尝试从水鱼查分器获取你的最新成绩数据！"
     no_update: "检查过啦！小梨记录的成绩数据已经是最新的啦。"

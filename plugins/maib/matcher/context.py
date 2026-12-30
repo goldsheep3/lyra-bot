@@ -1,10 +1,7 @@
 from typing import Optional
 
 from nonebot.adapters import Bot, Event
-from nonebot_plugin_datastore import create_session
-from nonebot_plugin_locales.models import PlatformBinding, UserAccount
-from sqlalchemy import select
-from nonebot_plugin_locales import find_user_id, get_aid
+from nonebot_plugin_locales import find_user_id, get_aid, query_aid as lookup_aid
 from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
 from nonebot.adapters.telegram import Event as TGEvent
 
@@ -102,24 +99,6 @@ class ArgsParser:
         return self._source
 
 
-async def actor_aid(bot: Bot, event: Event) -> int:
-    return await get_aid(bot, event)
-
-
-async def _lookup_target_aid(platform: str, user_id: str) -> int:
-    # locales v0.2.0 的 get_aid 会建号，显式代查只读当前有效绑定。
-    stmt = (
-        select(PlatformBinding.aid)
-        .join(UserAccount, UserAccount.aid == PlatformBinding.aid)
-        .where(PlatformBinding.platform == platform, PlatformBinding.user_id == user_id)
-    )
-    async with create_session() as session:
-        aid = await session.scalar(stmt)
-    if aid is None:
-        raise ValueError("Unknown query target")
-    return aid
-
-
 async def query_aid(bot: Bot, event: Event, args: ArgsParser) -> int:
     """代查优先解析平台提及，其次按 QQ 号解析文本参数，未指定时查询本人。"""
     platform = "onebot v11"
@@ -143,11 +122,14 @@ async def query_aid(bot: Bot, event: Event, args: ArgsParser) -> int:
     if target is None:
         qq = args.get_qq()
         if qq is None:
-            return await actor_aid(bot, event)
+            return await get_aid(bot, event)
         target = str(qq)
     if not target.isascii() or not target.isdigit() or not 0 < int(target) < 2**63:
         raise ValueError("Invalid target")
-    return await _lookup_target_aid(platform, str(int(target)))
+    aid = await lookup_aid(platform, str(int(target)))
+    if aid is None:
+        raise ValueError("Unknown query target")
+    return aid
 
 
 async def avatar_for(aid: int) -> bytes | None:

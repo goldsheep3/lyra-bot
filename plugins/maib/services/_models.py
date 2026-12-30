@@ -364,8 +364,12 @@ class MaiUser(Model):
                                        comment="清谱牌子版本 (version_jp)")
     plate_code:      M[int|None] = col(default=None, nullable=True,
                                        comment="清谱牌子类型 (1=极,2=将,3=神,4=舞舞)")
-    diving_fish_ref: M[str | None] = col(CHAR(64), unique=True, nullable=True, deferred=True,
-                                          comment="水鱼授权引用")
+    plate_path:      M[str|None] = col(String, default=None, nullable=True,
+                                       comment="非清谱牌子路径 (存在时优先处理)")
+    diving_fish_ref: M[str|None] = col(CHAR(64), unique=True, nullable=True, deferred=True,
+                                       comment="水鱼 Ref 摘要")
+    diving_fish_sub: M[str|None] = col(String, nullable=True, deferred=True,
+                                       comment="水鱼用户 ID")
     diving_check_at: M[datetime] = col(DateTime(timezone=True), default=lambda: DEFAULT_DATETIME,
                                        comment="水鱼上次检查时间")
     _diving_fish_records_hash: M[str|None] = col(String(32), default=None, nullable=True,

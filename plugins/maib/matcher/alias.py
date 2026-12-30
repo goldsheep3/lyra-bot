@@ -11,9 +11,10 @@ from nonebot.adapters.onebot.v11 import (Event as OneBotV11Event,)
 
 from nonebot.adapters.telegram import (Event as TGEvent,)
 
+from nonebot_plugin_locales import get_aid
+
 from .. import services
 from . import Reply, reply
-from .context import actor_aid
 
 
 # 设置乐曲别名
@@ -47,7 +48,7 @@ async def mai_alias_handled(bot: Bot, event: Event, matcher: Matcher, groups: tu
         await matcher.finish(await reply("info.invalid_id"))
         return
 
-    aid = await actor_aid(bot, event)
+    aid = await get_aid(bot, event)
 
     msg = ""
     if action in ("添加",):

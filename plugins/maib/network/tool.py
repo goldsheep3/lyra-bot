@@ -32,15 +32,11 @@ async def _():
         logger.info("HTTPX Client 已关闭")
 
 
-async def _request(url: str, method: str = "GET", developer_token: Optional[str] = None, **kwargs) -> Optional[httpx.Response]:
+async def _request(url: str, method: str = "GET", **kwargs) -> Optional[httpx.Response]:
     """通用异步请求核心"""
     retries = kwargs.pop("retries", 1)
     project_name = kwargs.pop("project_name", "Network")
     delay = kwargs.pop("delay", 1.0)
-
-    if developer_token:
-        kwargs["headers"] = {**(kwargs.get("headers") or {}), "Developer-Token": developer_token}
-        kwargs["follow_redirects"] = False
 
     client = _get_http_client()
     response = None

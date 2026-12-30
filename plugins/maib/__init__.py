@@ -10,7 +10,6 @@ class Config(BaseModel):
     LOW_MEMORY_TIP: str | None = None
     # Chart Data Directory: 谱面数据目录，默认使用插件数据目录下的 "data" 子目录
     CHART_DATA_DIR: str | None = None
-    DIVING_FISH_DEVELOPER_TOKEN: str | None = None
     # Diving-Fish OAuth 凭据
     DIVING_FISH_CLIENT_ID: str | None = None
     DIVING_FISH_CLIENT_SECRET: str | None = None

@@ -21,7 +21,7 @@
 
 # maib AID 重构规划
 
-基线为 `maib/dev @ a719f70`，maib 迁移基线为 `835a2b88c9d1`，账号依赖为 `nonebot-plugin-locales v0.2.0`。
+基线为 `maib/dev @ a719f70`，maib 迁移基线为 `835a2b88c9d1`，账号依赖为 `nonebot-plugin-locales v0.2.1`。
 下文路径相对 `plugins/maib/`。后面的旧字段和调用点表保留为切换前基线。
 
 ## 1. 目标与阶段
@@ -56,7 +56,7 @@
 - 本地锁定版本按 `bot.adapter.get_name().strip().lower()` 规范化平台名，当前为 `onebot v11` 和 `telegram`。用户 ID 按字符串匹配。上线前核对实际平台取值，不能把同号 QQ 和 Telegram 当作同一人。
 - `get_aid(platform, user_id)` 和事件重载均会按需创建账号。只读预检不能调用。当前公开 API 没有直接返回 `created_aid` 的接口，迁移使用版本固定的只读绑定快照，本人身份使用 locales 公开接口。
 - `(platform, user_id)` 和 `(aid, platform)` 各自唯一。解绑恢复 `created_aid`。不按绑定顺序推断历史所有者，也不递归追踪其他平台。
-- 明确区分 `actor_aid` 与 `target_aid`。指定目标仅用于已有查询能力，不能替代操作者取得配对、删别名或解绑卡片的权限。显式目标解析失败时不回退到本人。显式代查通过 matcher 中的 _lookup_target_aid 只读查询 locales v0.2.0 的绑定与账号，待 locales 提供只读接口后替换。
+- 明确区分 `actor_aid` 与 `target_aid`。指定目标仅用于已有查询能力，不能替代操作者取得配对、删别名或解绑卡片的权限。显式目标解析失败时不回退到本人。显式代查和水鱼授权校验使用 locales 的只读接口 `query_aid(platform, user_id)`，未绑定时返回 `None`，不创建账号。
 - 建议由 matcher 的身份适配函数接收 Bot/Event，业务服务只接收 AID。无 QQ 也能创建用户、查看已有成绩和使用 Aime。头像使用默认图。水鱼授权与同步按第 7 节处理。
 
 ## 3. 数据模型与约束
@@ -65,7 +65,7 @@
 
 | 表 | 现状 | AID-2 目标 |
 |---|---|---|
-| `maib_maiusers` | `qq` 主键，`tg` 可空唯一 | `aid` 主键，按第 7.2 节用 `diving_fish_ref` 替换 `diving_fish_sub`，核对回填和旧绑定后移除 `qq`、`tg`，保留资料、牌子及分服统计 |
+| `maib_maiusers` | `qq` 主键，`tg` 可空唯一 | `aid` 主键，按第 7.2 节新增 `diving_fish_ref`，后续迁移补建 `diving_fish_sub`，核对回填和旧绑定后移除 `qq`、`tg`，保留资料、牌子及分服统计 |
 | `maib_maichartachs` | `qq` 可空 | 已持久化成绩要求有效 `aid`，唯一键为 `(shortid, difficulty, aid, server, provider)` |
 | `maib_mairecords` | `qq` 索引，`hash` 唯一 | `aid` 非空并建索引，重建去重值，保留尚未匹配的空 `shortid` |
 | `maib_maisync` | `qq` 唯一 | `aid` 非空唯一，保持每账号一条配对记录及撤销状态 |
@@ -146,7 +146,9 @@ QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使�
 
 ## 7. 水鱼 OAuth 切换（AID 入库后的第一优先级）
 
-按[水鱼官方迁移文档第 2.1、5.1 和 5.4 节](https://maimai.diving-fish.com/manual/docs/developer/oauth-migration)，Developer-Token 旧端点与 `subject=qq:` 于 **2027 年 1 月 1 日 00:00（UTC+8）** 停用。由历史 QQ 算出的 `ref:` 长期有效。使用原开发者账号迁移得到的应用，复用迁移窗口内已补齐的授权。公开曲库和拟合定数继续使用 `music_data`、`chart_stats`。
+代码已接入，正式库尚未切换。先完成 AID-2，再运行 [ab3d951ec602](../migrations/ab3d951ec602_.py)，并配置与回填时一致的应用凭据。已有授权可以直接同步。群聊和私聊均可发送 `sytb`。需要授权时机器人在当前会话回复链接，在水鱼页面确认后再次发送 `sytb`。自动刷新失败时随本地结果附上提示。
+
+[授权服务](diving_fish.py) 在发出设备授权链接后轮询。授权成功时在原会话回复水鱼用户名和昵称，失败时仅提示未完成绑定。群聊中链接和成功通知对群成员可见。设备码和令牌仅用于请求水鱼，用户名和昵称不入库。
 
 ### 7.1 交付顺序
 
@@ -154,9 +156,9 @@ QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使�
 2. **AID 入库后立即用已持久化的 ref 接通本人同步。** 用近期通过旧接口查询过的已知授权用户验证 QQ ref 命中，再验证 `sytb` 的未授权、授权后重试和重复同步，最后接入 [info.py](../matcher/info.py)、[info_list.py](../matcher/info_list.py) 的自动刷新。
 3. **截止前切断旧请求。** 若 AID 或新授权尚未通过验收，先停用旧在线同步，主动同步明确提示暂不可用，查歌、Grid 和 B50 继续用本地成绩。不得把失败报告成零更新。回退版本也应禁用旧接口。确认无调用后移除两个 `dev_player_record(s)` 方法、[请求工具](../network/tool.py) 的 Developer-Token 注入和旧配置引用。
 
-### 7.2 用 ref 替换 sub
+### 7.2 分开保存 ref 与 sub
 
-在 AID-2 的 Alembic 迁移中为 `maib_maiusers` 新增 `diving_fish_ref CHAR(64) NULL UNIQUE`，按第 6.2 节完成回填后再删除 QQ 列。无历史 QQ 且无已有 ref 的用户保留 NULL。旧 `diving_fish_sub` 预留方案判定已无意义，完全使用 `ref:` 数据代替即可。
+在 AID-2 的 Alembic 迁移中为 `maib_maiusers` 新增 `diving_fish_ref CHAR(64) NULL UNIQUE`，按第 6.2 节完成回填后再删除 QQ 列。无历史 QQ 且无已有 ref 的用户保留 NULL。原迁移 `c82fc67d44ae` 删除旧整数列 `diving_fish_sub`。后续迁移 `ab3d951ec602` 补建可空字符串列，初始值为 NULL，旧值不会自动恢复。仅在设备授权成功并核对用户资料后写入水鱼返回的 `sub`，不从成绩猜测账号。
 
 持久化保存 64 位小写十六进制摘要，不带 `ref:`。历史回填无需换票，非空仅表示已知引用，授权是否有效由水鱼确认。删除 QQ 列、重启、绑定、解绑、换绑和令牌过期均不清除或重算已存 ref。一个 ref 最多归属一个根 AID，无需 `AID_REF` 标记。运行时仅授权服务读取该列，普通用户资料、消息和日志不暴露摘要。
 
@@ -169,7 +171,8 @@ QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使�
 | 正常同步，已有 ref | 直接使用数据库 ref 换票，不查询 QQ。成功即沿用。自动刷新遇到 `consent_required` 时停止在线同步 |
 | 本人主动同步，ref 为空或已存 ref 返回 `consent_required` | 用当前根 AID 计算 AID ref。若该摘要刚刚换票并返回 `consent_required`，直接进入设备授权。否则用它尝试恢复已有授权，成功后写回，返回 `consent_required` 时进入设备授权 |
 | 首次授权或任何一次重新授权 | 每次发起设备授权时都从本人当前根 AID 现场计算 `aid:` 摘要，即使与已存值相同也执行。记录本次根 AID、预期旧值和新 ref，暂时保留数据库旧值 |
-| 本人完成授权后重试 `sytb` | 确认当前根与发起时一致，绕过旧令牌缓存，用本次新 ref 重新换票。成功后写回新 ref 并清理旧令牌缓存。新旧摘要相同也执行完整流程 |
+| 设备轮询完成 | 核对水鱼返回的 sub、userinfo 中的 sub 和已保存的非空 sub。确认发起人的当前 AID 未变，原子写回 ref 和 sub，清除旧令牌。下次发送 `sytb` 时重新换票并同步成绩 |
+
 
 按根 `aid` 和预期旧 ref 原子更新，旧值为空时用 `IS NULL`。并发更新后重读，仅接受同根同值。根已改变、引用已归其他根或出现不同写入结果时停止写入并报告冲突。取消、超时或换票失败均保留原值。网络错误、应用凭据异常、权限不足或限流均不得触发重新授权。若已知存量用户普遍未命中，先检查应用和摘要输入。
 
@@ -180,10 +183,10 @@ QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使�
 | 步骤 | 请求与结果 |
 |---|---|
 | 代用户取令牌 | 表单 POST `https://auth.diving-fish.com/oauth/token`，传客户端 ID、密钥、`scope=prober.records.read`、`grant_type=urn:diving-fish:params:oauth:grant-type:on-behalf-of`、`subject=ref:<subject_ref>` |
-| 需要用户同意 | 仅当 AID ref 换票返回 HTTP 400 且 `error=consent_required`，由本人主动发起表单 POST `/oauth/device_authorization`。同一授权域名、客户端与 scope，`subject_ref` 填本次现场计算的 AID 摘要（不带 `ref:`），另传脱敏 `binding_label`。仅私下发送 `verification_uri_complete`，提示完成后重试 `sytb` |
+| 需要用户同意 | 仅当 AID ref 换票返回 HTTP 400 且 `error=consent_required`，由本人主动发起表单 POST `/oauth/device_authorization`。同一授权域名、客户端与 scope，`subject_ref` 填本次现场计算的 AID 摘要（不带 `ref:`），另传脱敏 `binding_label`。在当前会话发送 `verification_uri_complete`，群聊中提及发起人，提示完成后重试 `sytb` |
 | 获取成绩 | GET `https://www.diving-fish.com/api/maimaidxprober/player/records`，使用 `Authorization: Bearer <access_token>`，不附带 QQ。验证 `records` 结构后沿用整数转换、来源 `diving-fish`、去重与 Rating 刷新 |
 
-示例通过再次代取令牌确认授权，未要求回调、设备轮询或存储 refresh token。按客户端和主体隔离内存缓存，依据 `expires_in` 提前 30 秒失效。同一主体的并发换取应合并。授权、取令牌和拉取成绩均在数据库事务外完成。
+设备授权时使用 `device_code` 向 `/oauth/token` 提交 `urn:ietf:params:oauth:grant-type:device_code`。按返回的间隔和有效期轮询，默认 5 秒和 600 秒。遇到 `authorization_pending` 继续等待，遇到 `slow_down` 增加 5 秒。成功后使用本次令牌 GET `https://auth.diving-fish.com/oauth/userinfo`，读取 `preferred_username` 和 `name`。无需存储 refresh token。按客户端和主体隔离内存缓存，依据 `expires_in` 提前 30 秒失效。同一主体的并发换取应合并。授权、取令牌和拉取成绩均在数据库事务外完成。
 
 ### 7.5 失败处理与验收
 
@@ -191,7 +194,7 @@ QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使�
 - [ ] 分别验证历史 QQ ref 失效后改用 AID ref、AID ref 再次失效后重新授权。两次均现场重算、重新换票并写回。取消、超时和换票失败保留旧值。
 - [ ] 同号 QQ 与 AID 生成不同摘要。换绑后新根不能继承原根引用。授权期间切换根、并发首次授权和并发重新授权均不得串号或覆盖冲突值。
 - [ ] [同步入口](../matcher/sync.py) 区分未授权、无变化、限流和网络失败。保留 HTTP 状态与 OAuth 错误码，避免通用 JSON 包装丢失错误语义。401 只清理该主体缓存，下次重新换取。429 提示限流并遵守服务端重试时间。
-- [ ] 自动查询遇到未授权时只展示本地数据。群内、代查和后台刷新均不生成或公开授权链接。日志不得包含密钥、令牌、完整验证链接或授权响应正文。
+- [ ] 自动查询遇到未授权时展示本地数据和授权提醒。代查和后台刷新不生成授权链接。群内主动同步时在群内回复授权链接，提醒其他成员不要代点。日志不得包含密钥、令牌、完整验证链接或授权响应正文。
 - [ ] 失败不覆盖旧成绩、成功哈希或检查时间。核对成功响应包含完整成绩列表，重复同步无重复记录。若授权对应的水鱼账号发生变化，先阻止不同账号的成绩静默合并。
 - [ ] 验证纯 Telegram 用户、两个平台指向同一 AID、解绑恢复原根、令牌失效及并发同步。移除旧凭据后验证建档、本地查询、曲库维护、JP 导入均可独立运行。
 

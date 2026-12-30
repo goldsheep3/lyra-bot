@@ -280,7 +280,7 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             save_snapshots=True,
         )
         # logger.info(f"[PERF] update_achievements _update_achievements: {time.perf_counter()-_t0:.3f}s")
-        if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None:
+        if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None and not report.has_unexpected:
             await _set_last_diving_fish_hash(aid=aid, hash=diving_fish_hash, checked_at=submitted_at, session=session)
         # _t0 = time.perf_counter()
         await session.commit()

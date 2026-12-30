@@ -3,11 +3,13 @@ from nonebot.params import RegexGroup
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Bot, Event
 
+from nonebot_plugin_locales import get_aid
+
 from .. import services, image_gen
 from ..utils.enums import ServerScope
 from ..utils.models import MaiData
 from . import Reply, reply, sync
-from .context import ArgsParser, actor_aid, query_aid
+from .context import ArgsParser, query_aid
 from .message import build_msg
 
 mai_info = on_regex(r"^(id|info)(\d+)\s*(.*)$", priority=10, block=True)
@@ -36,8 +38,9 @@ async def mai_info_handled(bot: Bot, event: Event, matcher: Matcher, groups: tup
         await matcher.finish(await reply("b50.target_not_found"))
         return
 
+    notice = ""
     if scope in (ServerScope.CN, ServerScope.ALL):
-        await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid)
+        notice = await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid)
 
     # 查询乐曲信息
     maidata = await services.catalog.get_maidata(
@@ -53,8 +56,9 @@ async def mai_info_handled(bot: Bot, event: Event, matcher: Matcher, groups: tup
     info_box = image_gen.draw_info_board(maidata, maiuser=maiuser)
     info_box_bytes = image_gen.get_image_bytes(info_box)
     
+    title = f"{maidata.shortid}. {maidata.title}"
     payload = [
-        ("text", f"{maidata.shortid}. {maidata.title}"),
+        ("text", f"{title}\n{notice}" if notice else title),
         ("image", info_box_bytes)
     ]
     
@@ -67,7 +71,9 @@ async def mai_what_song_handled(bot: Bot, event: Event, matcher: Matcher, groups
     blur_search = bool(all_tag and all_tag.strip() in ['?', '？'])
     keyword = keyword.strip(' ')
 
-    maiuser = await services.user.get_or_create(aid=await actor_aid(bot, event))
+    aid = await get_aid(bot, event)
+    notice = await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=aid)
+    maiuser = await services.user.get_or_create(aid=aid)
 
     try:
         # 搜索歌曲
@@ -127,6 +133,9 @@ async def mai_what_song_handled(bot: Bot, event: Event, matcher: Matcher, groups
     else:
         await matcher.finish(await reply("info.found_too_many_abort"))
         return
+
+    if notice:
+        payload.append(("text", "\n" + notice))
 
     # 4. 统一发送消息
     await build_msg(matcher, event, payload, tag='finish')

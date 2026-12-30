@@ -100,6 +100,11 @@ sync:
     Script installation link: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Remote address to configure in the script: https://lyra-ciane.icu
   sy:
+    need_consent: "CN scores were not refreshed. The player can send sytb to authorize Diving Fish."
+    auth_failed: "Diving Fish authentication failed. The player can send sytb to retry."
+    rate_limited: "Diving Fish rate limit reached. Retry in {seconds} seconds."
+    unavailable: "Diving Fish sync failed. Showing local data only."
+    conflict: "The account or binding has changed. The player should check it and send sytb."
     synced: "Lyra fetched your latest score data from the Suiyu score tracker!"
     syncing: "Lyra is trying to fetch your latest score data from the Suiyu score tracker!"
     no_update: "Checked! The score data recorded by Lyra is already up to date."

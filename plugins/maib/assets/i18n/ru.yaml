@@ -100,6 +100,11 @@ sync:
     Ссылка для установки скрипта: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Удалённый адрес, который нужно указать в скрипте: https://lyra-ciane.icu
   sy:
+    need_consent: "Результаты CN не обновлены. Игроку нужно отправить sytb для авторизации в Diving Fish."
+    auth_failed: "Ошибка авторизации Diving Fish. Игрок может повторить попытку командой sytb."
+    rate_limited: "Достигнут лимит запросов Diving Fish. Повторите через {seconds} с."
+    unavailable: "Синхронизация с Diving Fish не удалась. Показаны локальные данные."
+    conflict: "Изменился аккаунт или привязка. Игроку нужно проверить данные и отправить sytb."
     synced: "Lyra получила ваши последние данные результатов из Shuiyu!"
     syncing: "Lyra пытается получить ваши последние данные результатов из Shuiyu!"
     no_update: "Проверено! Данные результатов в записях Lyra уже самые свежие."

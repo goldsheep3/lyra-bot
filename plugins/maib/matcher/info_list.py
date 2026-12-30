@@ -12,7 +12,7 @@ from ..utils.map import Versions
 from ..utils import get_level_plus_line
 from . import Reply, reply, sync
 from .context import ArgsParser, query_aid, avatar_for
-from .message import build_msg
+from .message import MessagePayload, build_msg
 
 
 # --- matcher ---
@@ -64,6 +64,10 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
     except ValueError:
         await matcher.finish(await reply("b50.target_not_found"))
         return
+
+    notice = ""
+    if scope == ServerScope.CN and "other" not in groups:
+        notice = await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid)
 
     if "level" in groups:
         level = groups.get("level")
@@ -154,7 +158,10 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
         ) as img:
             img_bytes = image_gen.get_image_bytes(img)
         tag = "finish" if index == len(chart_maps) else "send"
-        await build_msg(matcher, event, [("image", img_bytes)], tag=tag)
+        payload: MessagePayload = [("image", img_bytes)]
+        if notice and index == 1:
+            payload.insert(0, ("text", notice))
+        await build_msg(matcher, event, payload, tag=tag)
 
 
 @b50.handle()
@@ -186,8 +193,9 @@ async def b50_handled(bot: Bot, event: Event, matcher: Matcher, groups: dict = R
         await matcher.finish(await reply("b50.target_not_found"))
         return
 
+    notice = ""
     if scope == ServerScope.CN:
-        await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid, drawing_b50=True)
+        notice = await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid, drawing_b50=True)
 
     sender = getattr(event, "from_", None)
     sender_username = (sender.username or sender.first_name) if sender else "maimai"
@@ -197,10 +205,10 @@ async def b50_handled(bot: Bot, event: Event, matcher: Matcher, groups: dict = R
     if not (b50_data.b35 or b50_data.b15):
         # 无谱面数据
         if scope == ServerScope.CN:
-            if sync.fetch_sy_player is None:
-                await matcher.finish("本地暂无该用户的国服成绩，水鱼在线同步暂不可用。")
-                return
-            await build_msg(matcher, event, [("text", await reply("b50.no_cn_data"))], tag="finish")
+            message = await reply("b50.no_cn_data")
+            if notice:
+                message += "\n" + notice
+            await build_msg(matcher, event, [("text", message)], tag="finish")
         elif scope == ServerScope.JP:
             await build_msg(matcher, event, [("text", await reply("b50.no_jp_data"))], tag='finish')
         return
@@ -218,4 +226,6 @@ async def b50_handled(bot: Bot, event: Event, matcher: Matcher, groups: dict = R
         ("at", (sender_username, sender_user_id)),
         ("image", img_bytes)
     ]
+    if notice:
+        final_payload.insert(1, ("text", notice))
     await build_msg(matcher, event, final_payload, tag='finish')

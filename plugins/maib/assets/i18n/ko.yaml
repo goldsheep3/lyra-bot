@@ -100,6 +100,11 @@ sync:
     스크립트 설치 링크: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     스크립트에 설정할 원격 주소: https://lyra-ciane.icu
   sy:
+    need_consent: "중국 서버 성적이 갱신되지 않았어요. 플레이어 본인이 sytb를 보내 수어 인증을 완료해 주세요."
+    auth_failed: "수어 인증에 실패했어요. 본인이 sytb를 보내 다시 시도해 주세요."
+    rate_limited: "수어 요청 한도에 도달했어요. {seconds}초 후에 다시 시도해 주세요."
+    unavailable: "수어 동기화에 실패해 저장된 데이터만 표시해요."
+    conflict: "계정 또는 연동 정보가 변경됐어요. 본인이 확인 후 sytb를 보내 주세요."
     synced: "샤오리가 수어 점수 조회기에서 최신 성적 데이터를 가져왔어요!"
     syncing: "샤오리가 수어 점수 조회기에서 최신 성적 데이터를 가져오려고 하고 있어요!"
     no_update: "확인했어요! 샤오리가 기록한 성적 데이터는 이미 최신이에요."

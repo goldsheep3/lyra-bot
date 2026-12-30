@@ -1,5 +1,6 @@
+import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable
+import httpx
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Any, cast
@@ -7,9 +8,11 @@ from typing import Optional, Any, cast
 import aiofiles
 import orjson
 
-from nonebot import logger, on_message, on_regex
+from nonebot import get_driver, logger, on_message, on_regex
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Bot, Event
+
+from nonebot_plugin_locales import get_aid
 
 # -- platform adapter --
 from nonebot.adapters.onebot.v11 import (Bot as OneBotV11Bot,
@@ -19,12 +22,16 @@ from nonebot.adapters.telegram import Bot as TGBot
 from nonebot.adapters.telegram.event import PrivateMessageEvent as TGPrivateMessageEvent
 
 from .. import config, utils, services, image_gen, network
-from ..utils.models import Server
+from ..utils.models import MaiChartAch, Server
 from ..utils.report import AchUpdateReport
 from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
 from . import Reply, reply, rule_is_private
 from .message import build_msg
-from .context import actor_aid
+from ..network.diving_fish import ConsentRequired, DivingFishError
+from ..services.diving_fish import (
+    AccountChanged, Actor, BindingConflict, Pending, clear_pending, complete_binding,
+    fetch_sy_player, pending_grant, sync_lock, verify_player,
+)
 
 sytb = on_regex(r'^sytb$', priority=5, block=True)
 
@@ -96,10 +103,6 @@ async def tg_read_json(bot: TGBot, file_id: str) -> Optional[Any]:
             logger.debug(f"Telegram JSON 解析失败: {e}")
     return None
 
-# OAuth 接入后在此提供按根 AID 取玩家数据的方法。旧 QQ 接口不能直接接收 AID。
-fetch_sy_player: Callable[[int], Awaitable[dict[str, Any]]] | None = None
-
-
 async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
     """与历史缓存保持一致，忽略记录顺序和字典键顺序。"""
     def stable_json(data: Any) -> bytes:
@@ -108,19 +111,19 @@ async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
     return hashlib.md5(stable_json(sorted(records, key=stable_json))).hexdigest()
 
 
-async def get_sy_and_upload(aid: int) -> AchUpdateReport:
-    if fetch_sy_player is None:
-        raise RuntimeError("水鱼在线同步暂不可用")
-    data = await fetch_sy_player(aid)
-    records = data.get("records") if isinstance(data, dict) else None
-    if not isinstance(records, list):
-        raise ValueError("水鱼成绩响应格式错误")
+async def get_sy_and_upload(aid: int, actor: Actor | None = None) -> AchUpdateReport:
+    async with sync_lock(aid):
+        player = await fetch_sy_player(aid, actor)
+        records = player.data["records"]
+        achs = utils.sync.get_sy_records(records)
+        failed = len(records) - len(achs)
+        if failed and not achs:
+            raise ValueError("水鱼成绩全部解析失败")
+        await verify_player(aid, actor, player)
+        return await _upload_sy(aid, records, achs, failed)
 
-    achs = utils.sync.get_sy_records(records)
-    failed = len(records) - len(achs)
-    if failed and not achs:
-        raise ValueError("水鱼成绩全部解析失败")
 
+async def _upload_sy(aid: int, records: list[dict], achs: list[MaiChartAch], failed: int) -> AchUpdateReport:
     # 部分成功时允许下次重试，不刷新成功哈希和检查时间。
     sy_hash = None
     if not failed:
@@ -135,8 +138,6 @@ async def get_sy_and_upload(aid: int) -> AchUpdateReport:
 
 
 async def check_sync_cn(*, aid: int, ignore_cache_expire: bool = False) -> AchUpdateReport | None:
-    if fetch_sy_player is None:
-        return None
     if not ignore_cache_expire:
         check_at = await services.user.get_diving_fish_check_at(aid=aid)
         if datetime.now(timezone.utc) - check_at < timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION):
@@ -146,17 +147,15 @@ async def check_sync_cn(*, aid: int, ignore_cache_expire: bool = False) -> AchUp
 
 async def refresh_cn_for_query(
     bot: Bot, event: Event, matcher: Matcher, reply: Reply, *, target_aid: int, drawing_b50: bool = False
-) -> None:
-    """查歌按缓存刷新，B50 强制检查。在线同步失败时继续查询本地成绩。"""
-    if fetch_sy_player is None:
-        return
+) -> str:
+    """查歌和完成表按缓存刷新，B50 强制检查。返回随本地结果发送的提示。"""
     try:
         report = await check_sync_cn(aid=target_aid, ignore_cache_expire=drawing_b50)
         sender = getattr(event, "from_", None)
         name = (sender.username or sender.first_name) if sender else "maimai"
         payload: list[tuple[str, Any]] = [("at", (name, int(event.get_user_id())))]
         if report and report.imageabled:
-            if target_aid == await actor_aid(bot, event):
+            if target_aid == await get_aid(bot, event):
                 payload.append(("text", f" 已同步水鱼数据，{report.build_summary()}"))
                 if image := report.build_image():
                     payload.append(("image", image_gen.get_image_bytes(image)))
@@ -166,8 +165,20 @@ async def refresh_cn_for_query(
             payload.append(("text", await reply("b50.drawing")))
         if len(payload) > 1:
             await build_msg(matcher, event, payload, tag="send")
+    except ConsentRequired:
+        return await reply("sync.sy.need_consent")
+    except DivingFishError as exc:
+        if exc.status == 429:
+            return await reply("sync.sy.rate_limited", seconds=exc.retry_after)
+        if exc.status == 401:
+            return await reply("sync.sy.auth_failed")
+        return await reply("sync.sy.unavailable")
+    except (AccountChanged, BindingConflict):
+        return await reply("sync.sy.conflict")
     except Exception as exc:
         logger.warning(f"水鱼自动刷新失败，继续使用本地成绩 ({type(exc).__name__})")
+        return await reply("sync.sy.unavailable")
+    return ""
 
 
 def _import_report_payload(report: AchUpdateReport) -> list[tuple[str, Any]]:
@@ -180,17 +191,99 @@ def _import_report_payload(report: AchUpdateReport) -> list[tuple[str, Any]]:
     return payload
 
 
+_pollers: dict[Actor, asyncio.Task[None]] = {}
+
+
+@get_driver().on_shutdown
+async def _stop_pollers() -> None:
+    tasks = list(_pollers.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _binding_reply(matcher: Matcher, event: Event, message: str) -> None:
+    payload: list[tuple[str, Any]] = []
+    if not rule_is_private(event):
+        sender = getattr(event, "from_", None)
+        name = (sender.username or sender.first_name) if sender else "maimai"
+        payload.append(("at", (name, int(event.get_user_id()))))
+    payload.append(("text", message))
+    await build_msg(matcher, event, payload, tag="send")
+
+
+async def _poll_and_notify(matcher: Matcher, event: Event, actor: Actor, pending: Pending) -> None:
+    try:
+        username, name = await complete_binding(actor, pending)
+    except Exception as exc:
+        logger.info(f"水鱼绑定未完成 ({type(exc).__name__})")
+        message = "未完成水鱼绑定。"
+    else:
+        message = f"水鱼绑定成功！\n用户名：{username}\n昵称：{name}\n发送 sytb 即可同步成绩。"
+    try:
+        await _binding_reply(matcher, event, message)
+    except Exception as exc:
+        logger.warning(f"无法发送水鱼绑定结果 ({type(exc).__name__})")
+
+
 @sytb.handle()
 async def sytb_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = reply):
     """处理命令: sytb (水鱼同步)"""
-    if fetch_sy_player is None:
-        await matcher.finish("水鱼在线同步暂不可用，仍可查询本地成绩。")
-        return
-
-    aid = await actor_aid(bot, event)
+    aid = await get_aid(bot, event)
     maiuser = await services.user.get_or_create(aid=aid)
+    actor = Actor(
+        "telegram" if isinstance(bot, TGBot) else "onebot v11",
+        event.get_user_id(),
+    )
     try:
-        report = await get_sy_and_upload(aid)
+        report = await get_sy_and_upload(aid, actor)
+    except ConsentRequired:
+        pending = pending_grant(actor, aid)
+        if not pending:
+            await matcher.finish("未完成水鱼绑定。")
+            return
+        if actor in _pollers:
+            await matcher.finish("正在等待水鱼授权，请打开之前的链接。")
+            return
+        message = f"请由发起人本人打开链接授权水鱼查分器。请勿代点或转发，完成后我会通知你。\n{pending.grant.link}"
+        # create_task 保留当前 NoneBot 会话上下文，后续通知回到原消息所在会话。
+        task = asyncio.create_task(_poll_and_notify(matcher, event, actor, pending))
+        _pollers[actor] = task
+
+        def cleanup(done: asyncio.Task[None]) -> None:
+            if _pollers.get(actor) is done:
+                del _pollers[actor]
+            clear_pending(actor, pending)
+
+        task.add_done_callback(cleanup)
+        try:
+            await _binding_reply(matcher, event, message)
+        except BaseException:
+            task.cancel()
+            raise
+        return
+    except DivingFishError as exc:
+        if exc.status == 429:
+            message = f"水鱼请求已限流，请在 {exc.retry_after} 秒后重试。"
+        elif exc.error == "not_configured":
+            message = "尚未配置水鱼 OAuth 凭据，请联系管理员。"
+        elif exc.status == 401:
+            message = "水鱼认证失败，请重试。若持续失败，请联系管理员检查应用凭据。"
+        elif exc.status == 403 or exc.error in ("invalid_client", "invalid_scope"):
+            message = "水鱼应用凭据或权限异常，请联系管理员。"
+        else:
+            message = f"水鱼响应异常（HTTP {exc.status}），请稍后重试。"
+        await matcher.finish(message)
+        return
+    except AccountChanged:
+        await matcher.finish("水鱼账号或成绩与历史数据不符，已暂停合并。请核对账号并联系管理员。")
+        return
+    except BindingConflict:
+        await matcher.finish("账号绑定已变化或存在冲突，已停止同步。请核对绑定后重试。")
+        return
+    except httpx.RequestError:
+        await matcher.finish("暂时无法连接水鱼，请稍后重试。")
+        return
     except Exception as exc:
         logger.warning(f"水鱼同步失败 ({type(exc).__name__})")
         await matcher.finish("水鱼同步失败，请稍后重试。")
@@ -208,7 +301,7 @@ async def sytb_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = 
 
 @get_sync_code.handle()
 async def get_sync_code_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = reply):
-    issue = await services.websync.create_pairing_code(aid=await actor_aid(bot, event))
+    issue = await services.websync.create_pairing_code(aid=await get_aid(bot, event))
     expires_text = issue.expires_at.strftime("%Y-%m-%d %H:%M:%S")
     await matcher.finish(
         "在线同步配对码如下，5 分钟内仅可使用一次。\n"
@@ -267,7 +360,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
     else:
         return  # 静默退出未被捕获的其他情况
 
-    aid = await actor_aid(bot, event)
+    aid = await get_aid(bot, event)
     file_version = file_version or "v0.2.3"  # dxrating.net 兼容脚本的默认版本号
 
     if not isinstance(file_data, list) or len(file_data) == 0:

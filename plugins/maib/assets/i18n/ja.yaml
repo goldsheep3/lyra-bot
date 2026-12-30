@@ -102,6 +102,11 @@ sync:
     スクリプトのインストールリンク：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     スクリプトで設定するリモートアドレス：https://lyra-ciane.icu
   sy:
+    need_consent: "中国版の成績を更新できませんでした。プレイヤー本人が sytb を送信して水魚を認証してください。"
+    auth_failed: "水魚の認証に失敗しました。本人が sytb を送信して再試行してください。"
+    rate_limited: "水魚のリクエスト制限中です。{seconds} 秒後にお試しください。"
+    unavailable: "水魚との同期に失敗したため、保存済みのデータを表示しています。"
+    conflict: "アカウントまたは連携が変更されました。本人が確認後に sytb を送信してください。"
     synced: "外部スコアサイトから最新の成績データを取得したよ！"
     syncing: "外部スコアサイトから最新の成績データを取得しているよ！"
     no_update: "確認したよ！記録されている成績データはもう最新だよ"
