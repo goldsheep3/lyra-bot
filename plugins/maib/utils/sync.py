@@ -280,7 +280,8 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         play_at = _parse_play_time(record.get("play_time"))
     except (TypeError, ValueError, OverflowError, OSError):
         return None
-    if not 0 <= achievement <= 1_010_000 or not 0 <= dxscore < 2**31:
+    # 宴谱 achievement 可超过 101%，统一放宽上限（普通谱仍受 101% 实际值约束）
+    if not 0 <= achievement <= 2_020_000 or not 0 <= dxscore < 2**31:
         return None
     if not all(isinstance(record.get(key, ""), str) for key in ("fc", "fs")):
         return None
