@@ -147,13 +147,22 @@ async def verify_player(aid: int, actor: Actor | None, player: Player) -> None:
         api.invalidate(player.old)
 
 
+def _display(value: object) -> str:
+    return " ".join(value.split())[:128] if isinstance(value, str) and value.strip() else "未提供"
+
+
 async def complete_binding(actor: Actor, pending: Pending) -> tuple[str, str]:
     """Poll outside transactions and recheck ownership before committing both fields."""
     try:
         sub, token = await api.poll(pending.ref, pending.grant)
-        confirmed, username, name = await api.userinfo(pending.ref, token)
-        if confirmed != sub or pending.sub not in (None, sub):
+        if pending.sub not in (None, sub):
             raise AccountChanged
+        try:
+            data = await api.player_records(pending.ref, token)
+        except api.DivingFishError:
+            username = name = "未提供"
+        else:
+            username, name = _display(data.get("username")), _display(data.get("nickname"))
         async with sync_lock(pending.aid):
             if _pending.get(actor) is not pending or pending.ref != subject_ref(pending.aid):
                 raise BindingConflict

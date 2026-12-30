@@ -82,7 +82,7 @@ async def _fetch(ref: str, path: str, *, token: str | None = None, **fields: str
         )
     else:
         response = await http.get(
-            (AUTH_URL if path == "oauth/userinfo" else BASE_URL) + path,
+            BASE_URL + path,
             timeout=15,
             follow_redirects=False,
             headers={"Authorization": "Bearer " + token},
@@ -178,7 +178,7 @@ def _sub(data: dict) -> str:
 
 
 async def poll(ref: str, grant: DeviceGrant) -> tuple[str, str]:
-    """Return the verified subject and a short-lived token for userinfo only."""
+    """Return the verified subject and a short-lived access token."""
     interval = grant.interval
     async with asyncio.timeout(grant.expires - monotonic()):
         while True:
@@ -203,16 +203,6 @@ async def poll(ref: str, grant: DeviceGrant) -> tuple[str, str]:
             if not isinstance(token, str) or not token:
                 raise DivingFishError(200, "invalid_token_response")
             return _sub(data), token
-
-
-async def userinfo(ref: str, token: str) -> tuple[str, str, str]:
-    data = await _fetch(ref, "oauth/userinfo", token=token)
-
-    def display(key: str) -> str:
-        value = data.get(key)
-        return " ".join(value.split())[:128] if isinstance(value, str) and value.strip() else "未提供"
-
-    return _sub(data), display("preferred_username"), display("name")
 
 
 async def player_records(ref: str, token: str) -> dict:
