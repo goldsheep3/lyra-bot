@@ -24,10 +24,10 @@ def maidata(version: int = 18):
     maidata = MaiData(shortid=11451, title="LyraTest", bpm=70, artist="GoldSheeeeeep3",
                       genre=1, cabinet="DX", version_jp=version, version_cn=None, provider="Debug",
                       cover_path=Path(project_root) / "temp" / "debug_cover.png", zip_path=None,
-                      aliases=[MaiAlias(shortid=11451, name=a, create_at=datetime_now, create_qq=-1) for a in aliases])
+                      aliases=[MaiAlias(shortid=11451, name=a, create_at=datetime_now, provider="unknown") for a in aliases])
     for i in range(2, 7):
         chart = MaiChart(shortid=11451, difficulty=i, lv_jp=1 + i * 3)
-        chart.set_ach(MaiChartAch(shortid=11451, difficulty=i, server=Server.JP, provider='', qq=None, achievement=976_000 + i * 5_000,
+        chart.set_ach(MaiChartAch(shortid=11451, difficulty=i, server=Server.JP, provider='', aid=None, achievement=976_000 + i * 5_000,
                                   combo=random.randint(0, 4), sync=random.randint(0, 5)))
         maidata.set_chart(chart)
 
@@ -46,7 +46,7 @@ def maiuser():
         }
 
     return MaiUser(
-        qq=2940119626,
+        aid=1,
         username="GDSheep3",
         default_server=Server.JP,
         jp_current_version=26,

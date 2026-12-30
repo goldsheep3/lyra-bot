@@ -20,11 +20,11 @@ class BlurSearchTooManyResultsError(ValueError):
 def _song_to_utils(
     song: db.MaiData,
     *,
-    qq: Optional[int],
+    aid: Optional[int],
     keyword: Optional[str] = None,
 ) -> MaiData:
     """转换 db 对象为 utils 对象，如有则尝试加载成绩或匹配别名"""
-    maidata = song.to_utils(qq=qq)
+    maidata = song.to_utils(aid=aid)
     if keyword is None or song.title.lower() == keyword.lower():
         return maidata
 
@@ -38,7 +38,7 @@ def _song_to_utils(
 async def _get_maidata(
     shortid: int,
     *,
-    qq: Optional[int],
+    aid: Optional[int],
     scope: ServerScope,
     provider: Optional[str],
     session: AsyncSession,
@@ -46,11 +46,11 @@ async def _get_maidata(
     """根据 shortid 获取乐曲信息，可选择加载成绩和别名"""
     statement = (
         select(db.MaiData)
-        .options(*_song_load_options(qq=qq, scope=scope, provider=provider))
+        .options(*_song_load_options(aid=aid, scope=scope, provider=provider))
         .where(db.MaiData.shortid == shortid)
     )
     db_song = (await session.execute(statement)).scalar_one_or_none()
-    return _song_to_utils(db_song, qq=qq) if db_song is not None else None
+    return _song_to_utils(db_song, aid=aid) if db_song is not None else None
 
 
 async def _search_query(
@@ -58,7 +58,7 @@ async def _search_query(
     keyword: str,
     mode: Literal["title", "name", "blur"],
     *,
-    qq: Optional[int],
+    aid: Optional[int],
     scope: ServerScope,
     provider: Optional[str],
 ) -> list[db.MaiData]:
@@ -90,7 +90,7 @@ async def _search_query(
 
     statement = (
         select(db.MaiData)
-        .options(*_song_load_options(qq=qq, scope=scope, provider=provider))
+        .options(*_song_load_options(aid=aid, scope=scope, provider=provider))
         .outerjoin(db.MaiAlias)
         .where(filters)
         .distinct()
@@ -102,7 +102,7 @@ async def _search_query(
 async def _search_maidata(
     keyword: str,
     *,
-    qq: Optional[int],
+    aid: Optional[int],
     scope: ServerScope,
     provider: Optional[str],
     mode: SearchMode,
@@ -118,7 +118,7 @@ async def _search_maidata(
             session,
             keyword,
             "name",
-            qq=qq,
+            aid=aid,
             scope=scope,
             provider=provider,
         )
@@ -130,7 +130,7 @@ async def _search_maidata(
                 session,
                 keyword,
                 query_mode,
-                qq=qq,
+                aid=aid,
                 scope=scope,
                 provider=provider,
             )
@@ -140,12 +140,12 @@ async def _search_maidata(
             session,
             keyword,
             query_mode,
-            qq=qq,
+            aid=aid,
             scope=scope,
             provider=provider,
         )
         
-    return [_song_to_utils(song, qq=qq, keyword=keyword) for song in songs]
+    return [_song_to_utils(song, aid=aid, keyword=keyword) for song in songs]
 
 
 async def _search_maidata_wothout_ach(
@@ -156,7 +156,7 @@ async def _search_maidata_wothout_ach(
 ) -> list[MaiData]:
     return await _search_maidata(
         keyword,
-        qq=None,
+        aid=None,
         scope=ServerScope.CN,
         provider=None,
         mode=mode,
@@ -191,7 +191,7 @@ __all__ = [
 async def get_maidata(
     shortid: int,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None
 ) -> Optional[MaiData]:
@@ -199,14 +199,14 @@ async def get_maidata(
 
     Args:
         shortid: 乐曲 shortid。
-        qq: 可选的 QQ 号；提供时会加载该用户的成绩。
+        aid: 可选的 AID；提供时会加载该用户的成绩。
         scope: 加载成绩时使用的服务器范围。
         provider: 可选的成绩数据提供方。
     """
     async with get_session() as session:
         song = await _get_maidata(
             shortid,
-            qq=qq,
+            aid=aid,
             scope=scope,
             provider=provider,
             session=session
@@ -217,7 +217,7 @@ async def get_maidata(
 async def search_maidata(
     keyword: str,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
     mode: Literal["smart", "title", "name", "blur"] = "smart"
@@ -226,11 +226,11 @@ async def search_maidata(
 
     Args:
         keyword: 用于匹配曲名或别名的关键词。
-        qq: 可选的 QQ 号；提供时会加载该用户的成绩。
+        aid: 可选的 AID；提供时会加载该用户的成绩。
         scope: 加载成绩时使用的服务器范围。
         provider: 可选的成绩数据提供方。
         mode: 搜索模式，可为智能、曲名、别名或模糊搜索。
     """
     async with get_session() as session:
-        songs = await _search_maidata(keyword, qq=qq, scope=scope, provider=provider, mode=mode, session=session)
+        songs = await _search_maidata(keyword, aid=aid, scope=scope, provider=provider, mode=mode, session=session)
     return songs

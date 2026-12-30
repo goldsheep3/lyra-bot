@@ -37,11 +37,11 @@ async def _request(url: str, method: str = "GET", developer_token: Optional[str]
     retries = kwargs.pop("retries", 1)
     project_name = kwargs.pop("project_name", "Network")
     delay = kwargs.pop("delay", 1.0)
-    header = kwargs.get("headers", {})
+
     if developer_token:
-        header["Developer-Token"] = developer_token
-        kwargs["headers"] = header
-    
+        kwargs["headers"] = {**(kwargs.get("headers") or {}), "Developer-Token": developer_token}
+        kwargs["follow_redirects"] = False
+
     client = _get_http_client()
     response = None
     for i in range(retries):

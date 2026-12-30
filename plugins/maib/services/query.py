@@ -26,22 +26,22 @@ __all__ = [
 
 def _chart_load_options(
     *,
-    qq: Optional[int],
+    aid: Optional[int],
     scope: ServerScope,
     provider: str,
 ) -> tuple:
     """MaiChart 主查询预加载选项（同时覆盖自身 achs 与 maidata.charts.achs）"""
     maidata_loader = selectinload(db.MaiChart.maidata)
-    if qq is None:
+    if aid is None:
         return (
             noload(db.MaiChart.achs),
             maidata_loader.selectinload(db.MaiData.charts).noload(db.MaiChart.achs),
             maidata_loader.selectinload(db.MaiData.aliases),
         )
     if scope == ServerScope.ALL:
-        ach_cond = _multi_server_filter(qq=qq)
+        ach_cond = _multi_server_filter(aid=aid)
     else:
-        ach_cond = _single_server_filter(qq=qq, server=scope.to_server(), provider=provider)
+        ach_cond = _single_server_filter(aid=aid, server=scope.to_server(), provider=provider)
     return (
         selectinload(db.MaiChart.achs.and_(ach_cond)),
         maidata_loader.selectinload(db.MaiData.charts).selectinload(db.MaiChart.achs.and_(ach_cond)),
@@ -49,17 +49,17 @@ def _chart_load_options(
     )
 
 
-def _extract_dxrating(chart: db.MaiChart, *, qq: Optional[int]) -> int:
+def _extract_dxrating(chart: db.MaiChart, *, aid: Optional[int]) -> int:
     """从已按 scope/provider 过滤预加载的 chart.achs 中提取 dxrating"""
-    if qq is None or not chart.achs:
+    if aid is None or not chart.achs:
         return 0
-    return max((ach.dxrating_cache for ach in chart.achs if ach.qq == qq), default=0)
+    return max((ach.dxrating_cache for ach in chart.achs if ach.aid == aid), default=0)
 
 
 async def get_song_by_genre(
     genre: int,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
 ) -> Sequence[MaiData]:
@@ -68,22 +68,22 @@ async def get_song_by_genre(
         stmt = (
             select(db.MaiData)
             .where(db.MaiData.genre == genre)
-            .options(*_song_load_options(qq=qq, scope=scope, provider=provider))
+            .options(*_song_load_options(aid=aid, scope=scope, provider=provider))
         )
         db_maidata_list = (await session.execute(stmt)).scalars().all()
-        return [item.to_utils(qq=qq) for item in db_maidata_list]
+        return [item.to_utils(aid=aid) for item in db_maidata_list]
 
 
 def _version_stmt(
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     server: Server = Server.CN,
     provider: Optional[str] = None,
 ):
     stmt = (
         select(db.MaiData)
-        .options(*_song_load_options(qq=qq, scope=ServerScope.from_server(server), provider=provider))
+        .options(*_song_load_options(aid=aid, scope=ServerScope.from_server(server), provider=provider))
         .order_by(getattr(db.MaiData, server.version_field).desc(), db.MaiData.shortid.asc())
     )
     if not allow_utage:
@@ -96,17 +96,17 @@ async def get_song_by_version(
     server: Server,
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     provider: Optional[str] = None,
 ) -> Sequence[MaiData]:
     """通过版本获取乐曲列表"""
     async with get_session() as session:
         stmt = (
-            _version_stmt(allow_utage=allow_utage, qq=qq, server=server, provider=provider)
+            _version_stmt(allow_utage=allow_utage, aid=aid, server=server, provider=provider)
             .where(getattr(db.MaiData, server.version_field) == version)
         )
         db_maidata_list = (await session.execute(stmt)).scalars().all()
-        return [item.to_utils(qq=qq) for item in db_maidata_list]
+        return [item.to_utils(aid=aid) for item in db_maidata_list]
 
 
 async def get_song_by_version_range(
@@ -115,30 +115,30 @@ async def get_song_by_version_range(
     server: Server,
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     provider: Optional[str] = None,
 ) -> Sequence[MaiData]:
     """通过版本范围获取乐曲列表"""
     async with get_session() as session:
         stmt = (
-            _version_stmt(allow_utage=allow_utage, qq=qq, server=server, provider=provider)
+            _version_stmt(allow_utage=allow_utage, aid=aid, server=server, provider=provider)
             .where(getattr(db.MaiData, server.version_field).between(min_version, max_version))
         )
         db_maidata_list = (await session.execute(stmt)).scalars().all()
-        return [item.to_utils(qq=qq) for item in db_maidata_list]
+        return [item.to_utils(aid=aid) for item in db_maidata_list]
 
 
 def _level_stmt(
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
 ):
     provider = provider or DEFAULT_PROVIDER[scope.to_server()]
     stmt = (
         select(db.MaiChart)
-        .options(*_chart_load_options(qq=qq, scope=scope, provider=provider))
+        .options(*_chart_load_options(aid=aid, scope=scope, provider=provider))
     )
     if not allow_utage:
         stmt = stmt.join(db.MaiChart.maidata).where(db.MaiData.is_utage == False)
@@ -150,7 +150,7 @@ async def get_chart_by_level(
     source: SLevelSource,
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
 ) -> Sequence[ChartData]:
@@ -158,16 +158,16 @@ async def get_chart_by_level(
     level_field = getattr(db.MaiChart, source.lv_field)
     async with get_session() as session:
         stmt = (
-            _level_stmt(allow_utage=allow_utage, qq=qq, scope=scope, provider=provider)
+            _level_stmt(allow_utage=allow_utage, aid=aid, scope=scope, provider=provider)
             .where(level_field == level)
             .order_by(level_field.desc(), db.MaiChart.shortid.asc(), db.MaiChart.difficulty.asc())
         )
         db_chart_list = (await session.execute(stmt)).scalars().all()
         return [
             ChartData(
-                maidata=item.maidata.to_utils(qq=qq),
+                maidata=item.maidata.to_utils(aid=aid),
                 difficulty=item.difficulty,
-                dxrating=_extract_dxrating(item, qq=qq),
+                dxrating=_extract_dxrating(item, aid=aid),
             )
             for item in db_chart_list
         ]
@@ -179,7 +179,7 @@ async def get_chart_by_level_range(
     source: SLevelSource,
     allow_utage: bool = False,
     *,
-    qq: Optional[int] = None,
+    aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
 ) -> dict[float, list[ChartData]]:
@@ -187,7 +187,7 @@ async def get_chart_by_level_range(
     level_field = getattr(db.MaiChart, source.lv_field)
     async with get_session() as session:
         stmt = (
-            _level_stmt(allow_utage=allow_utage, qq=qq, scope=scope, provider=provider)
+            _level_stmt(allow_utage=allow_utage, aid=aid, scope=scope, provider=provider)
             .where(level_field.between(min_level, max_level))
             .order_by(level_field.desc(), db.MaiChart.shortid.asc(), db.MaiChart.difficulty.asc())
         )
@@ -198,9 +198,9 @@ async def get_chart_by_level_range(
             key = round(getattr(item, source.lv_field), 1)
             grouped.setdefault(key, []).append(
                 ChartData(
-                    maidata=item.maidata.to_utils(qq=qq),
+                    maidata=item.maidata.to_utils(aid=aid),
                     difficulty=item.difficulty,
-                    dxrating=_extract_dxrating(item, qq=qq),
+                    dxrating=_extract_dxrating(item, aid=aid),
                 )
             )
         return grouped
@@ -211,12 +211,12 @@ async def get_chart_by_achievement_range(
     max_achievement: int,
     server: Server,
     *,
-    qq: int,
+    aid: int,
     provider: Optional[str] = None,
     allow_utage: bool = False,
 ) -> Sequence[ChartData]:
     """通过完成率范围获取谱面列表"""
-    ach_cond = _single_server_filter(qq=qq, server=server, provider=provider)
+    ach_cond = _single_server_filter(aid=aid, server=server, provider=provider)
     async with get_session() as session:
         stmt = (
             select(db.MaiChartAch)
@@ -246,7 +246,7 @@ async def get_chart_by_achievement_range(
         db_ach_list = (await session.execute(stmt)).scalars().all()
         return [
             ChartData(
-                maidata=ach.chart.maidata.to_utils(qq=qq),
+                maidata=ach.chart.maidata.to_utils(aid=aid),
                 difficulty=ach.difficulty,
                 dxrating=ach.dxrating_cache,
             )

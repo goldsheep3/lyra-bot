@@ -4,31 +4,31 @@
 
 ## 1. 事务与并发
 
-- [ ] [用户创建](user.py) 将提交权交给公开用例。`_get_or_create_from_qq` 仍会提交调用方事务，`_create_maiuser_with_username` 在事务中等待水鱼响应。内部建档只做必要的 flush 和 refresh。若保留昵称补全，在事务外请求，再用短事务更新。同步调整独立建档和 Aime 调用路径。
-- [ ] [Aime 绑定](aime.py) 在 `link` 中用保存点或数据库冲突处理隔离并发建档、首次插卡冲突。避免整笔回滚后继续绑定。并发绑定同一卡时仅一方成功，另一方能区分本人已绑定与他人已绑定。
-- [ ] [在线配对](websync.py) 将 `create_pairing_code` 的新用户创建与配对写入放进同一事务。兑换时用条件更新或行锁原子占用未使用且未过期的配对码。并发兑换同一码只能成功一次，失败请求不能撤销成功请求签发的令牌。
+- [x] [用户创建](user.py) 已移除建档时的水鱼请求，内部建档通过数据库冲突处理复用调用方事务。
+- [x] [Aime 绑定](aime.py) 已区分本人和他人绑定冲突。SQLite 并发首次绑卡测试通过。
+- [x] [在线配对](websync.py) 建档与配对同事务，条件更新占用配对码，SQLite 并发兑换、重发和过期测试通过。
 
 ## 2. 内部接口与依赖
 
-- [ ] 将 [websync.py](websync.py) 中接收 session 的 `exchange_pairing_code2`、`authenticate_access_token2`、`get_new_hash` 改为私有辅助函数。统一内部数据库函数的 `session` 为必填且仅限关键字传入，检查 [alias.py](alias.py) 的 `_song_exists`、[catalog.py](catalog.py) 的 `_search_query` 和 [maintenance/catalog.py](maintenance/catalog.py) 的批量更新函数。
+- [ ] [websync.py](websync.py) 已将内部数据库方法私有化。继续检查 [catalog.py](catalog.py) 的 `_search_query` 和 [maintenance/catalog.py](maintenance/catalog.py) 的批量更新函数。
 - [ ] 消除内部模块对公开业务模块的反向依赖。[_record.py](_record.py) 从 [catalog.py](catalog.py) 导入标题批查函数，[_refresh.py](_refresh.py) 依赖 [b50.py](b50.py) 的缓存锁、轻量查询和回写函数。将共享实现下沉到私有模块，继续复用调用方事务。
 
 ## 3. 待验证
 
 - [ ] 在 SQLite 和 PostgreSQL 上验证批量插入、重复导入、回填及冲突处理。对记录写入、成绩聚合、Rating 刷新和来源哈希更新注入失败，确认同一用例内没有部分提交。
-- [ ] 回归 matcher、Web API、MCP 与维护任务，覆盖列表筛选和排序、B50、别名权限、Aime 并发绑定、配对码并发兑换及 ShortID 重映射。仓库中未找到覆盖这些场景的自动化测试，运行结果待核实。
+- [ ] 回归 matcher、Web API、MCP 与维护任务，覆盖列表筛选和排序、B50、别名权限、Aime 并发绑定、配对码并发兑换及 ShortID 重映射。已有离线服务测试，真实平台消息与 PostgreSQL 并发仍需上线前验证。
 
 
 # maib AID 重构规划
 
 基线为 `maib/dev @ a719f70`，maib 迁移基线为 `835a2b88c9d1`，账号依赖为 `nonebot-plugin-locales v0.2.0`。
-尚未检查线上数据或执行迁移。下文路径相对 `plugins/maib/`。
+下文路径相对 `plugins/maib/`。后面的旧字段和调用点表保留为切换前基线。
 
 ## 1. 目标与阶段
 
 | 阶段 | 交付内容 | 完成条件 |
 |---|---|---|
-| AID-1 | 身份依赖清单、映射规则、只读预检与演练方案 | 本文完成静态审计。后续用预检工具在副本上产出差异清单 |
+| AID-1 | 身份依赖清单、映射规则、只读预检与演练方案 | 补建、绑定及复检已完成。切换前须用新版工具在最终快照上复检 |
 | AID-2 | 七张表、领域对象、服务和入口共同切换到 AID，删除 QQ 列前持久化历史水鱼 ref | 停机迁移后通过第 8 节验收，同一发布不混用 QQ 与 AID |
 | 水鱼 OAuth（P0） | AID-2 入库验收后立即执行，先于 Provider 和 Cleanup | 复用已存 ref，首次授权和每次重新授权均用 `aid:` 现场计算，按第 7 节停用 Developer-Token |
 | Provider | 用户分服默认来源、查询与缓存一致性 | 单独迁移，默认来源切换不影响原始记录 |
@@ -45,7 +45,7 @@
 |---|---|---|
 | 首次迁移旧 QQ 数据 | QQ 对应的 `locales_platform_binding.created_aid` | 一次性历史回填 |
 | 当前请求 | `await get_aid(bot, event)` 得到当前 `binding.aid` | 本人查询、写入和权限校验 |
-| 指定平台用户 | 按目标平台与用户 ID 解析当前绑定 | 查他人歌曲、列表、B50 |
+| 指定平台用户 | 提及按所在平台解析，手输数字始终按 QQ 号解析当前绑定 | 查他人歌曲、列表、B50 |
 | 从 AID 获取可用 QQ | `await find_user_id(aid, "onebot v11")`，结果为字符串或空 | QQ 头像等平台请求 |
 | 在线同步 | 认证成功的 `MaiSync.aid` | 配对、上传及后台任务 |
 
@@ -54,9 +54,9 @@
 ### 2.1 locales 接入约束
 
 - 本地锁定版本按 `bot.adapter.get_name().strip().lower()` 规范化平台名，当前为 `onebot v11` 和 `telegram`。用户 ID 按字符串匹配。上线前核对实际平台取值，不能把同号 QQ 和 Telegram 当作同一人。
-- `get_aid(platform, user_id)` 和事件重载均会按需创建账号。只读预检不能调用。当前公开 API 没有直接返回 `created_aid` 的接口，迁移使用版本固定的只读绑定快照，运行时使用 locales 公开接口。
+- `get_aid(platform, user_id)` 和事件重载均会按需创建账号。只读预检不能调用。当前公开 API 没有直接返回 `created_aid` 的接口，迁移使用版本固定的只读绑定快照，本人身份使用 locales 公开接口。
 - `(platform, user_id)` 和 `(aid, platform)` 各自唯一。解绑恢复 `created_aid`。不按绑定顺序推断历史所有者，也不递归追踪其他平台。
-- 明确区分 `actor_aid` 与 `target_aid`。指定目标仅用于已有查询能力，不能替代操作者取得配对、删别名或解绑卡片的权限。显式目标解析失败时不回退到本人。查询陌生目标若要求无副作用，需先补 locales 只读解析接口。
+- 明确区分 `actor_aid` 与 `target_aid`。指定目标仅用于已有查询能力，不能替代操作者取得配对、删别名或解绑卡片的权限。显式目标解析失败时不回退到本人。显式代查通过 matcher 中的 _lookup_target_aid 只读查询 locales v0.2.0 的绑定与账号，待 locales 提供只读接口后替换。
 - 建议由 matcher 的身份适配函数接收 Bot/Event，业务服务只接收 AID。无 QQ 也能创建用户、查看已有成绩和使用 Aime。头像使用默认图。水鱼授权与同步按第 7 节处理。
 
 ## 3. 数据模型与约束
@@ -106,8 +106,6 @@
 QQ 头像、消息提及、文件发送、群号和 Telegram 文件缓存仍使用平台参数。不能全局替换 `qq` 或 `user_id`。水鱼授权归根 AID，切换后按已保存的 `diving_fish_ref` 换票。
 
 ## 5. AID-1 只读预检
-
-建议下一项交付为独立预检工具。读取与目标部署一致的数据库副本及同一时点的 locales 快照，输出汇总、受限映射文件和异常清单。工具不启动机器人、不执行 DDL、不调用会建号的 API。
 
 1. 记录两个插件的版本、实际迁移头、方言、时区和快照标识。核对七表字段、索引和约束，特别检查是否已运行 [835a2b88c9d1](../migrations/835a2b88c9d1_.py)。
 2. 取六张业务表中全部非空 QQ 和别名正数 `create_qq` 的并集。单独统计空值、零、负值及仅出现在子表中的账号。只扫描用户表会漏掉部分作者与历史记录。

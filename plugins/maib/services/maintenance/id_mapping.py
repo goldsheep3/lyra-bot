@@ -2,11 +2,13 @@ from typing import Sequence, NamedTuple
 
 from nonebot import logger
 
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from sqlalchemy.orm import selectinload
 from nonebot_plugin_datastore import create_session as get_session
 
 from .. import _models as db
+from .._refresh import _refresh_user_charts_dxrating
+from ...utils.models import ChartID, Server
 
 
 class IDMapping(NamedTuple):
@@ -96,6 +98,7 @@ async def resolve_mapping(original_id: int, mapped_id: int):
             # tg 文件缓存，不影响谱面文件，依旧可用
             target._tg_adx_id_cache=source._tg_adx_id_cache
             target._tg_zip_id_cache=source._tg_zip_id_cache
+            await session.flush()
 
         for salias in source.aliases:
             # MaiAlias
@@ -112,19 +115,20 @@ async def resolve_mapping(original_id: int, mapped_id: int):
                     shortid=mapped_id,
                     name=salias.name,
                     create_by=salias.create_by,
-                    create_qq=salias.create_qq,
+                    provider=salias.provider,
                     create_at=salias.create_at
                 )
                 session.add(talias)
             # else: 本身是重复的，后面会直接删掉
 
+        affected: dict[tuple[int, Server], set[ChartID]] = {}
         for schart in source.charts:
             # MaiChart
             difficulty = schart.difficulty
             if difficulty in target_charts:
                 tchart = target_charts[difficulty]
             else:
-                tchart = db.MaiChart(shortid=mapped_id, difficulty=difficulty)
+                tchart = db.MaiChart(shortid=mapped_id, difficulty=difficulty, achs=[])
                 session.add(tchart)
                 tchart.lv_jp = schart.lv_jp
                 tchart.lv_cn = schart.lv_cn
@@ -139,10 +143,10 @@ async def resolve_mapping(original_id: int, mapped_id: int):
             target_charts[difficulty] = tchart
 
             for sach in schart.achs:
-                # MaiChartAch
+                affected.setdefault((sach.aid, Server.parse(sach.server)), set()).add(ChartID(mapped_id, difficulty))
                 t_ach = next(
                     (ach for ach in tchart.achs
-                    if ach.qq == sach.qq and ach.server == sach.server and sach.provider == ach.provider),
+                    if ach.aid == sach.aid and ach.server == sach.server and sach.provider == ach.provider),
                     None
                 )
                 if not t_ach:
@@ -151,7 +155,7 @@ async def resolve_mapping(original_id: int, mapped_id: int):
                         difficulty=sach.difficulty,
                         server=sach.server,
                         provider=sach.provider,
-                        qq=sach.qq,
+                        aid=sach.aid,
                         achievement=sach.achievement,
                         dxscore=sach.dxscore,
                         combo=sach.combo,
@@ -169,8 +173,9 @@ async def resolve_mapping(original_id: int, mapped_id: int):
                     if sach.update_at and (not t_ach.update_at or sach.update_at > t_ach.update_at):
                         t_ach.update_at = sach.update_at
 
-
-
+        await session.execute(
+            update(db.MaiRecord).where(db.MaiRecord.shortid == original_id).values(shortid=mapped_id)
+        )
         # 删除原始数据
         for schart in list(source.charts):
             for sach in list(schart.achs):
@@ -179,6 +184,9 @@ async def resolve_mapping(original_id: int, mapped_id: int):
         for salias in list(source.aliases):
             await session.delete(salias)
         await session.delete(source)
+        await session.flush()
+        for (aid, server), chartids in affected.items():
+            await _refresh_user_charts_dxrating(aid=aid, server=server, chartids=chartids, session=session)
         # 删除映射记录
         await session.execute(
             delete(db.MaiIDMap)

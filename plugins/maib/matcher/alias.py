@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from nonebot import on_regex
 from nonebot.params import RegexGroup
 from nonebot.internal.matcher import Matcher
-from nonebot.adapters import Event
+from nonebot.adapters import Bot, Event
 
 # -- platform adapter --
 from nonebot.adapters.onebot.v11 import (Event as OneBotV11Event,)
@@ -13,7 +13,7 @@ from nonebot.adapters.telegram import (Event as TGEvent,)
 
 from .. import services
 from . import Reply, reply
-from .context import get_or_create_maiuser
+from .context import actor_aid
 
 
 # 设置乐曲别名
@@ -21,7 +21,7 @@ mai_alias = on_regex(r"^(添加|删除)别名\s+(?:(?:id)?(\d+)\s+)?([^\s]+)$", 
 
 
 @mai_alias.handle()
-async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
+async def mai_alias_handled(bot: Bot, event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
     """处理命令: 添加别名 id11451 xxx / 添加别名 xxx（从回复取 ID）"""
     action, shortid, alias = groups
 
@@ -47,16 +47,12 @@ async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = Rege
         await matcher.finish(await reply("info.invalid_id"))
         return
 
-    maiuser = await get_or_create_maiuser(event)
-    qq = maiuser.qq
-    if qq is None:
-        await matcher.finish(await reply("link.get_more_info"))
-        return
+    aid = await actor_aid(bot, event)
 
     msg = ""
     if action in ("添加",):
         try:
-            await services.alias.add_alias(short_id, alias, qq=qq)
+            await services.alias.add_alias(short_id, alias, aid=aid)
         except services.alias.AliasNotFoundSongError:
             msg = await reply("info.invalid_id")
         except services.alias.AliasExistsError:
@@ -69,7 +65,7 @@ async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = Rege
 
     elif action in ("删除",):
         try:
-            await services.alias.remove_alias(short_id, alias, qq=qq)
+            await services.alias.remove_alias(short_id, alias, aid=aid)
         except services.alias.AliasNotFoundSongError:
             msg = await reply("info.invalid_id")
         except services.alias.AliasNotExistsError:

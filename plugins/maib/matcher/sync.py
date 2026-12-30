@@ -1,8 +1,8 @@
 import hashlib
-import time
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Any, cast
-from datetime import datetime, timedelta, timezone
 
 import aiofiles
 import orjson
@@ -24,13 +24,13 @@ from ..utils.report import AchUpdateReport
 from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
 from . import Reply, reply, rule_is_private
 from .message import build_msg
-from .context import get_or_create_maiuser
+from .context import actor_aid
 
 sytb = on_regex(r'^sytb$', priority=5, block=True)
 
 file_receiver = on_message(priority=25, rule=rule_is_private, block=False)
 
-get_sync_code = on_regex(r"^获取同步码$", priority=5, block=True)
+get_sync_code = on_regex(r"^获取同步码$", rule=rule_is_private, priority=5, block=True)
 
 
 async def onebot_v11_read_file(bot: OneBotV11Bot, file_id: str) -> Optional[bytes]:
@@ -96,60 +96,78 @@ async def tg_read_json(bot: TGBot, file_id: str) -> Optional[Any]:
             logger.debug(f"Telegram JSON 解析失败: {e}")
     return None
 
+# OAuth 接入后在此提供按根 AID 取玩家数据的方法。旧 QQ 接口不能直接接收 AID。
+fetch_sy_player: Callable[[int], Awaitable[dict[str, Any]]] | None = None
+
+
 async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
-    """为水鱼 records 生成稳定 MD5 指纹。"""
-    # dict 稳定序列化排序
-    _stable_json_dumps = lambda data: orjson.dumps(data, option=orjson.OPT_SORT_KEYS)
+    """与历史缓存保持一致，忽略记录顺序和字典键顺序。"""
+    def stable_json(data: Any) -> bytes:
+        return orjson.dumps(data, option=orjson.OPT_SORT_KEYS)
 
-    normalized_records = sorted(records, key=lambda item: _stable_json_dumps(item))
-    payload = _stable_json_dumps(normalized_records)
-    return hashlib.md5(payload).hexdigest()
+    return hashlib.md5(stable_json(sorted(records, key=stable_json))).hexdigest()
 
 
-# --- CN 更新线路---
-
-async def get_sy_and_upload(qq: int) -> AchUpdateReport:
-    # _t_all = time.perf_counter()
-    # 获取水鱼数据
-    data = await network.DivingFish.dev_player_records(qq=qq)
-    # logger.info(f"[PERF] dev_player_records qq={qq}: {time.perf_counter()-_t_all:.3f}s")
-    records = data.get('records') if isinstance(data, dict) else None
+async def get_sy_and_upload(aid: int) -> AchUpdateReport:
+    if fetch_sy_player is None:
+        raise RuntimeError("水鱼在线同步暂不可用")
+    data = await fetch_sy_player(aid)
+    records = data.get("records") if isinstance(data, dict) else None
     if not isinstance(records, list):
-        return AchUpdateReport(server=Server.CN, provider="diving-fish")
+        raise ValueError("水鱼成绩响应格式错误")
 
-    # records 稳定哈希一致时，直接短路跳过上传流程
-    # _t0 = time.perf_counter()
-    sy_hash = await _build_sy_records_hash(records)
-    # logger.info(f"[PERF] _build_sy_records_hash n={len(records)}: {time.perf_counter()-_t0:.3f}s")
-    # _t0 = time.perf_counter()
-    _hit = await services.achievement.check_diving_fish(qq=qq, hash=sy_hash)
-    # logger.info(f"[PERF] check_diving_fish hit={_hit}: {time.perf_counter()-_t0:.3f}s")
-    if _hit:
-        # logger.info(f"[PERF] get_sy_and_upload TOTAL(skip): {time.perf_counter()-_t_all:.3f}s")
-        return AchUpdateReport(server=Server.CN, provider="diving-fish")
+    achs = utils.sync.get_sy_records(records)
+    failed = len(records) - len(achs)
+    if failed and not achs:
+        raise ValueError("水鱼成绩全部解析失败")
 
-    # _t0 = time.perf_counter()
-    _res = await services.achievement.update_achievements(
-        achs=utils.sync.get_sy_records(records),
-        server=Server.CN,
-        provider="diving-fish",
-        qq=qq,
-        diving_fish_hash=sy_hash
+    # 部分成功时允许下次重试，不刷新成功哈希和检查时间。
+    sy_hash = None
+    if not failed:
+        sy_hash = await _build_sy_records_hash(records)
+        if await services.achievement.check_diving_fish(aid=aid, hash=sy_hash):
+            return AchUpdateReport(server=Server.CN, provider="diving-fish")
+    report = await services.achievement.update_achievements(
+        achs=achs, server=Server.CN, provider="diving-fish", aid=aid, diving_fish_hash=sy_hash
     )
-    # logger.info(f"[PERF] update_achievements(incl get_sy_records): {time.perf_counter()-_t0:.3f}s")
-    # logger.info(f"[PERF] get_sy_and_upload TOTAL: {time.perf_counter()-_t_all:.3f}s")
-    return _res
+    report.new_failed(failed)
+    return report
 
 
-
-async def check_sync_cn(*, qq: int, ignore_cache_expire: bool = False) -> AchUpdateReport | None:
+async def check_sync_cn(*, aid: int, ignore_cache_expire: bool = False) -> AchUpdateReport | None:
+    if fetch_sy_player is None:
+        return None
     if not ignore_cache_expire:
-        check_at = await services.user.get_diving_fish_check_at(qq=qq)
-        cache_ttl = timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION)
-        if datetime.now(timezone.utc) - check_at < cache_ttl:
+        check_at = await services.user.get_diving_fish_check_at(aid=aid)
+        if datetime.now(timezone.utc) - check_at < timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION):
             return None
+    return await get_sy_and_upload(aid)
 
-    return await get_sy_and_upload(qq)
+
+async def refresh_cn_for_query(
+    bot: Bot, event: Event, matcher: Matcher, reply: Reply, *, target_aid: int, drawing_b50: bool = False
+) -> None:
+    """查歌按缓存刷新，B50 强制检查。在线同步失败时继续查询本地成绩。"""
+    if fetch_sy_player is None:
+        return
+    try:
+        report = await check_sync_cn(aid=target_aid, ignore_cache_expire=drawing_b50)
+        sender = getattr(event, "from_", None)
+        name = (sender.username or sender.first_name) if sender else "maimai"
+        payload: list[tuple[str, Any]] = [("at", (name, int(event.get_user_id())))]
+        if report and report.imageabled:
+            if target_aid == await actor_aid(bot, event):
+                payload.append(("text", f" 已同步水鱼数据，{report.build_summary()}"))
+                if image := report.build_image():
+                    payload.append(("image", image_gen.get_image_bytes(image)))
+            else:
+                payload.append(("text", await reply("b50.other_updated")))
+        if drawing_b50:
+            payload.append(("text", await reply("b50.drawing")))
+        if len(payload) > 1:
+            await build_msg(matcher, event, payload, tag="send")
+    except Exception as exc:
+        logger.warning(f"水鱼自动刷新失败，继续使用本地成绩 ({type(exc).__name__})")
 
 
 def _import_report_payload(report: AchUpdateReport) -> list[tuple[str, Any]]:
@@ -163,46 +181,34 @@ def _import_report_payload(report: AchUpdateReport) -> list[tuple[str, Any]]:
 
 
 @sytb.handle()
-async def sytb_handled(event: Event, matcher: Matcher, reply: Reply = reply):
+async def sytb_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = reply):
     """处理命令: sytb (水鱼同步)"""
-    # _t_all = time.perf_counter()
-    user_id = int(event.get_user_id())
-    maiuser = await get_or_create_maiuser(event, target_id=user_id)
-    if maiuser.qq is None:
-        await matcher.finish(await reply("link.get_more_info"))
+    if fetch_sy_player is None:
+        await matcher.finish("水鱼在线同步暂不可用，仍可查询本地成绩。")
         return
 
-    # 更新水鱼数据并生成差异报告
-    report = await get_sy_and_upload(maiuser.qq)
-    # logger.info(f"[PERF] sytb get_sy_and_upload: {time.perf_counter()-_t_all:.3f}s changes={report.has_changes}")
-    payload: list = [("at", (maiuser.username, user_id))]
+    aid = await actor_aid(bot, event)
+    maiuser = await services.user.get_or_create(aid=aid)
+    try:
+        report = await get_sy_and_upload(aid)
+    except Exception as exc:
+        logger.warning(f"水鱼同步失败 ({type(exc).__name__})")
+        await matcher.finish("水鱼同步失败，请稍后重试。")
+        return
 
+    payload: list[tuple[str, Any]] = [("at", (maiuser.get_username(), int(event.get_user_id())))]
     if report.imageabled:
         if report.has_changes:
             await matcher.send(await reply("sync.sy.synced"))
-        # _t0 = time.perf_counter()
-        # logger.info(f"[PERF] build_diff_report: {time.perf_counter()-_t0:.3f}s")
-        diff_img = report.build_image()
-        assert diff_img is not None
-        payload += [
-            ("text", f"{report.build_summary()}"),
-            ("image", image_gen.get_image_bytes(diff_img)),
-        ]
+        payload.extend(_import_report_payload(report))
     else:
         payload.append(("text", await reply("sync.sy.no_update")))
-
-    await build_msg(matcher, event, payload, tag='finish')
-    # logger.info(f"[PERF] sytb_handled TOTAL: {time.perf_counter()-_t_all:.3f}s")
+    await build_msg(matcher, event, payload, tag="finish")
 
 
 @get_sync_code.handle()
-async def get_sync_code_handled(event: Event, matcher: Matcher, reply: Reply = reply):
-    maiuser = await get_or_create_maiuser(event)
-    if maiuser.qq is None:
-        await matcher.finish(await reply("link.get_more_info"))
-        return
-
-    issue = await services.websync.create_pairing_code(qq=maiuser.qq)
+async def get_sync_code_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = reply):
+    issue = await services.websync.create_pairing_code(aid=await actor_aid(bot, event))
     expires_text = issue.expires_at.strftime("%Y-%m-%d %H:%M:%S")
     await matcher.finish(
         "在线同步配对码如下，5 分钟内仅可使用一次。\n"
@@ -261,8 +267,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
     else:
         return  # 静默退出未被捕获的其他情况
 
-    maiuser = await get_or_create_maiuser(event)
-    user_id = maiuser.qq
+    aid = await actor_aid(bot, event)
     file_version = file_version or "v0.2.3"  # dxrating.net 兼容脚本的默认版本号
 
     if not isinstance(file_data, list) or len(file_data) == 0:
@@ -314,7 +319,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
 
         legacy_result = await build_legacy_lyra_ach_list(
             file_data,
-            user_id=user_id,
+            aid=aid,
             resolve_shortid=resolve_shortid,
         )
 
@@ -326,7 +331,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
                     achs=legacy_result.ach_list,
                     server=Server.JP,
                     provider="lyrasync-oto",
-                    qq=user_id
+                    aid=aid
                 )
             except Exception as e:
                 logger.error(f"数据库写入崩溃: {e}")
@@ -350,7 +355,7 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         await matcher.send("lyra-maisync3 脚本数据导入中~请稍等片刻~")
 
         try:
-            report = await services.achievement.ingest_records(file_data, qq=user_id)
+            report = await services.achievement.ingest_records(file_data, aid=aid)
         except Exception as e:
             logger.error(f"成绩记录入库失败: {e}")
             await matcher.finish("同步到数据库时出错了……请联系监护人确认情况哦qwq")

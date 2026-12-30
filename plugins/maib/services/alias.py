@@ -21,23 +21,25 @@ class AliasNotOwnerError(AliasError):
     """尝试删除非本人创建的别名。"""
 
 
-async def _song_exists(session: AsyncSession, shortid: int) -> bool:
+async def _song_exists(shortid: int, *, session: AsyncSession) -> bool:
     return await session.scalar(
         select(db.MaiData.shortid)
         .where(db.MaiData.shortid == shortid)
     ) is not None
 
 
-async def add_alias(shortid: int, alias: str, *, qq: int) -> None:
+async def add_alias(shortid: int, alias: str, *, aid: int) -> None:
     """添加曲目别名。
 
     Args:
         shortid: 要添加别名的乐曲 shortid。
         alias: 要添加的别名。
-        qq: 创建该别名的用户 QQ 号。
+        aid: 创建该别名的用户 AID。
     """
+    if type(aid) is not int or aid <= 0:
+        raise ValueError("Invalid AID")
     async with get_session() as session:
-        if not await _song_exists(session, shortid):
+        if not await _song_exists(shortid, session=session):
             raise AliasNotFoundSongError
 
         existing = await session.scalar(
@@ -52,7 +54,7 @@ async def add_alias(shortid: int, alias: str, *, qq: int) -> None:
         session.add(db.MaiAlias(
             shortid=shortid,
             name=alias,
-            create_qq=qq
+            create_by=aid, provider="user"
         ))
         try:
             await session.commit()
@@ -67,7 +69,7 @@ async def add_alias(shortid: int, alias: str, *, qq: int) -> None:
             )
             if existing is not None:
                 raise AliasExistsError
-            if not await _song_exists(session, shortid):
+            if not await _song_exists(shortid, session=session):
                 raise AliasNotFoundSongError
             raise AliasError from e
         except SQLAlchemyError as e:
@@ -76,16 +78,18 @@ async def add_alias(shortid: int, alias: str, *, qq: int) -> None:
         return
 
 
-async def remove_alias(shortid: int, alias: str, *, qq: int) -> None:
+async def remove_alias(shortid: int, alias: str, *, aid: int) -> None:
     """删除曲目别名。
 
     Args:
         shortid: 别名所属乐曲的 shortid。
         alias: 要删除的别名。
-        qq: 请求删除的用户 QQ 号；仅允许删除本人创建的别名。
+        aid: 请求删除的用户 AID；仅允许删除本人创建的别名。
     """
+    if type(aid) is not int or aid <= 0:
+        raise ValueError("Invalid AID")
     async with get_session() as session:
-        if not await _song_exists(session, shortid):
+        if not await _song_exists(shortid, session=session):
             raise AliasNotFoundSongError
 
         existing = await session.scalar(
@@ -96,7 +100,7 @@ async def remove_alias(shortid: int, alias: str, *, qq: int) -> None:
         )
         if existing is None:
             raise AliasNotExistsError
-        if existing.create_qq != qq:
+        if existing.provider != "user" or existing.create_by != aid:
             raise AliasNotOwnerError
 
         await session.delete(existing)

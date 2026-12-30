@@ -8,7 +8,7 @@ from typing import Literal, Optional, Union
 
 from nonebot_plugin_datastore import get_plugin_data
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index,
+    CHAR, Boolean, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index,
     Integer, String, UniqueConstraint, PrimaryKeyConstraint
 )
 from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, validates
@@ -76,9 +76,7 @@ class MaiAlias(Model):
                                  comment="别名创建者")
     create_at: M[datetime] = col(DateTime(timezone=True), default=datetime.now,
                                  comment="创建时间")
-    create_qq: M[int|None] = col(BigInteger, nullable=True,
-                                 comment="别名创建者 (QQ)")
-    # from_user: M[bool] = col(Boolean, default=False, comment="别名用户来源状态 (别名库=False)")
+    provider: M[str] = col(String(16), nullable=False, comment="别名来源")
 
     maidata: M["MaiData"] = relationship(back_populates="aliases", lazy="selectin")
 
@@ -91,7 +89,7 @@ class MaiAlias(Model):
             shortid=self.shortid,
             name=self.name,
             create_at=self.create_at,
-            create_qq=self.create_qq,
+            provider=self.provider,
             create_by=self.create_by,
         )
 
@@ -103,7 +101,7 @@ class MaiChartAch(Model):
     __table_args__ = (
         # 主键: 自增 ID
         # 唯一约束: 谱面(乐曲id+难度) + 成绩源(用户+服务器+提供源)
-        UniqueConstraint("shortid", "difficulty", "qq", "server", "provider"),
+        UniqueConstraint("shortid", "difficulty", "aid", "server", "provider"),
         # 外键: 谱面(乐曲id+难度)
         ForeignKeyConstraint(
             ("shortid", "difficulty"), ("maib_maicharts.shortid", "maib_maicharts.difficulty"),
@@ -121,9 +119,7 @@ class MaiChartAch(Model):
                                    comment="所属服务器 (JP/CN)")
     provider:         M[str] = col(String(16), default="unknown",
                                    comment="所属提供源 (水鱼/落雪/同步脚本/...)")
-    # user: M[int] = col(Integer)
-    qq:          M[int|None] = col(BigInteger, nullable=True,
-                                   comment="用户 QQ")  # [Deprecated] 被 AID 替代
+    aid: M[int] = col(Integer, nullable=False, comment="用户 AID")
     achievement:      M[int] = col(Integer, default=0,
                                    comment="达成率 (MAX=1,010,000)")
     dxscore:          M[int] = col(Integer, default=0,
@@ -151,7 +147,7 @@ class MaiChartAch(Model):
             difficulty=self.difficulty,
             server=Server.parse(self.server),
             provider=self.provider,
-            qq=self.qq,
+            aid=self.aid,
             achievement=self.achievement,
             dxscore=self.dxscore,
             dxscore_max=dxscore_max,
@@ -162,6 +158,8 @@ class MaiChartAch(Model):
         )
 
     def update(self, ach: utils.MaiChartAch) -> None:
+        if (self.aid, self.server, self.provider) != (ach.aid, ach.server, ach.provider):
+            raise ValueError("Achievement owner or source mismatch")
         self.achievement = max(self.achievement, ach.achievement)
         self.dxscore = max(self.dxscore, ach.dxscore)
         self.combo = max(self.combo, ach.combo)
@@ -243,7 +241,7 @@ class MaiChart(Model):
     def dxscore_max(self) -> int:
         return utils.get_dxscore_max(self.note_count)
 
-    def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiChart:
+    def to_utils(self, *, aid: Optional[int] = None) -> utils.MaiChart:
         maichart = utils.MaiChart(
             shortid=self.shortid,
             difficulty=self.difficulty,
@@ -254,9 +252,9 @@ class MaiChart(Model):
             inote=self.inote,
             notes=self.notes,
         )
-        if qq is not None:
+        if aid is not None:
             for ach in self.achs:
-                if ach.qq == qq:
+                if ach.aid == aid:
                     maichart.set_ach(ach.to_utils(dxscore_max=self.dxscore_max))
         return maichart
 
@@ -322,7 +320,7 @@ class MaiData(Model):
         self.charts.sort(key=lambda c: c.difficulty)
         return self.charts
 
-    def to_utils(self, *, qq: Optional[int] = None) -> utils.MaiData:
+    def to_utils(self, *, aid: Optional[int] = None) -> utils.MaiData:
         zip_path = Path(self.zip_path) if self.zip_path else None
         cover_path = Path(self.cover_path) if self.cover_path else Path("bg.png")
 
@@ -348,7 +346,7 @@ class MaiData(Model):
             aliases=[alias.to_utils() for alias in self.aliases],
         )
         for chart in self.charts:
-            maidata.set_chart(chart.to_utils(qq=qq))
+            maidata.set_chart(chart.to_utils(aid=aid))
         return maidata
 
 
@@ -357,11 +355,7 @@ class MaiUser(Model):
 
     __tablename__ = "maib_maiusers"
 
-    # aid: M[int] = col(Integer, primary_key=True, comment="用户AID")
-    qq:                   M[int] = col(BigInteger, primary_key=True,
-                                       comment="用户QQ")
-    tg:              M[int|None] = col(BigInteger, default=None, nullable=True, index=True, unique=True,
-                                       comment="用户TelegramID")
+    aid: M[int] = col(Integer, primary_key=True, autoincrement=False, comment="用户 AID")
     username:             M[str] = col(String, default="",
                                        comment="昵称/用户名")
     default_server:    M[Server] = col(String(4), default=Server.CN,
@@ -370,8 +364,8 @@ class MaiUser(Model):
                                        comment="清谱牌子版本 (version_jp)")
     plate_code:      M[int|None] = col(default=None, nullable=True,
                                        comment="清谱牌子类型 (1=极,2=将,3=神,4=舞舞)")
-    diving_fish_sub: M[int|None] = col(Integer, default=None, nullable=True,
-                                       comment="水鱼识别ID")
+    diving_fish_ref: M[str | None] = col(CHAR(64), unique=True, nullable=True, deferred=True,
+                                          comment="水鱼授权引用")
     diving_check_at: M[datetime] = col(DateTime(timezone=True), default=lambda: DEFAULT_DATETIME,
                                        comment="水鱼上次检查时间")
     _diving_fish_records_hash: M[str|None] = col(String(32), default=None, nullable=True,
@@ -454,13 +448,11 @@ class MaiUser(Model):
 
     def to_utils(self) -> utils.MaiUser:
         return utils.MaiUser(
-            qq=self.qq,
-            tg=self.tg,
+            aid=self.aid,
             username=self.username,
             default_server=Server.parse(self.default_server),
             plate_version=self.plate_version,
             plate_code=self.plate_code,
-            diving_fish_sub=self.diving_fish_sub,
             diving_check_at=self.diving_check_at,
             jp_current_version=self.jp_current_version,
             jp_update_at=self.jp_update_at,
@@ -478,13 +470,13 @@ class MaiRecord(Model):
         # 主键: 自增 ID
         # 唯一约束: 记录哈希
         # 外键: 无
-        # 索引: 用户QQ、记录哈希、乐曲ID
+        # 索引: 用户 AID、记录哈希、乐曲ID
     )
 
     id:              M[int] = col(primary_key=True, autoincrement=True,
                                   comment="MaiRecord 自增ID")
-    qq:              M[int] = col(BigInteger, index=True,
-                                  comment="用户QQ")
+    aid:             M[int] = col(Integer, index=True,
+                                  comment="用户 AID")
     hash:            M[str] = col(String(64), index=True, unique=True,
                                   comment="记录哈希值")
     category: M[RecordType] = col(String(16), default="history",
@@ -524,15 +516,15 @@ class MaiSync(Model):
     __tablename__ = "maib_maisync"
     __table_args__ = (
         # 主键: MaiSync 自增ID
-        # 唯一约束: 用户QQ
+        # 唯一约束: 用户 AID
         # 外键: 无
-        # 索引: 用户QQ, 配对校验token，配对持久化token
+        # 索引: 用户 AID, 配对校验token，配对持久化token
     )
 
     id:                        M[int] = col(Integer, primary_key=True, autoincrement=True,
                                             comment="MaiSync 自增ID")
-    qq:                        M[int] = col(BigInteger, index=True, unique=True,
-                                            comment="用户QQ")
+    aid:                       M[int] = col(Integer, index=True, unique=True,
+                                            comment="用户 AID")
     pairing_code:              M[str] = col(String(64), index=True, unique=True,
                                             comment="配对校验token")
     pairing_created_at:   M[datetime] = col(DateTime(timezone=True), default=datetime.now,
@@ -568,14 +560,14 @@ class MaiLxns(Model):
 
     __tablename__ = "maib_mailxns"
     __table_args__ = (
-        # 主键: 用户QQ
-        # 唯一约束: 用户QQ
+        # 主键: 用户 AID
+        # 唯一约束: 用户 AID
         # 外键: 无
-        # 索引: 用户QQ
+        # 索引: 用户 AID
     )
 
-    qq:              M[int] = col(BigInteger, primary_key=True,
-                                  comment="用户QQ")
+    aid:             M[int] = col(Integer, primary_key=True, autoincrement=False,
+                                  comment="用户 AID")
     token:           M[str] = col(String(512), nullable=False,
                                   comment="落雪刷新 token (哈希后)")
     expires_at: M[datetime] = col(DateTime(timezone=True), nullable=False,
@@ -601,13 +593,13 @@ class Maime(Model):
         # 主键: 完整卡号
         # 唯一约束: 完整卡号
         # 外键: 无
-        # 索引: 完整卡号, 用户QQ, 识别卡号
+        # 索引: 完整卡号, 用户 AID, 识别卡号
     )
 
     access:         M[str] = col(String(20), primary_key=True,
                                  comment="完整卡号")
-    qq:        M[int|None] = col(BigInteger, index=True,
-                                 comment="用户QQ")
+    aid:       M[int|None] = col(Integer, index=True,
+                                 comment="用户 AID")
     access4:        M[str] = col(String(4), index=True,
                                  comment="识别卡号 (完整卡号后四位)")
     create_at: M[datetime] = col(DateTime(timezone=True), default=datetime.now,

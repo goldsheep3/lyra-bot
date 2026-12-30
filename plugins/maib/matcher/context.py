@@ -1,10 +1,14 @@
 from typing import Optional
 
-from nonebot.adapters import Event
+from nonebot.adapters import Bot, Event
+from nonebot_plugin_datastore import create_session
+from nonebot_plugin_locales.models import PlatformBinding, UserAccount
+from sqlalchemy import select
+from nonebot_plugin_locales import find_user_id, get_aid
 from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
 from nonebot.adapters.telegram import Event as TGEvent
 
-from .. import services, utils
+from .. import network
 from ..utils.enums import Server, ServerScope, SLevelSource
 
 
@@ -34,7 +38,7 @@ class ArgsParser:
         self._source: Optional[SLevelSource] = None
         self._server_parsed: bool = False
 
-    def get_user(self) -> Optional[int]:
+    def get_qq(self) -> Optional[int]:
         if self._user_parsed:
             return self._user
 
@@ -98,12 +102,54 @@ class ArgsParser:
         return self._source
 
 
-async def get_or_create_maiuser(event: Event, target_id: int | None = None) -> utils.MaiUser:
+async def actor_aid(bot: Bot, event: Event) -> int:
+    return await get_aid(bot, event)
+
+
+async def _lookup_target_aid(platform: str, user_id: str) -> int:
+    # locales v0.2.0 的 get_aid 会建号，显式代查只读当前有效绑定。
+    stmt = (
+        select(PlatformBinding.aid)
+        .join(UserAccount, UserAccount.aid == PlatformBinding.aid)
+        .where(PlatformBinding.platform == platform, PlatformBinding.user_id == user_id)
+    )
+    async with create_session() as session:
+        aid = await session.scalar(stmt)
+    if aid is None:
+        raise ValueError("Unknown query target")
+    return aid
+
+
+async def query_aid(bot: Bot, event: Event, args: ArgsParser) -> int:
+    """代查优先解析平台提及，其次按 QQ 号解析文本参数，未指定时查询本人。"""
+    platform = "onebot v11"
+    target = None
     if isinstance(event, OneBotV11Event):
-        qq = target_id if target_id is not None else int(event.get_user_id())
-        return await services.user.get_or_create_from_qq(qq=qq)
+        for segment in event.get_message():
+            if segment.type == "at":
+                target = str(segment.data.get("qq", ""))
+                break
     elif isinstance(event, TGEvent):
-        tg_id = target_id if target_id is not None else int(event.get_user_id())
-        return await services.user.get_or_create_from_telegram(tg_id=tg_id)
+        message = getattr(getattr(event, "telegram_model", None), "message", None)
+        for entity in getattr(message, "entities", None) or getattr(event, "entities", None) or ():
+            if entity.type == "text_mention":
+                platform = "telegram"
+                target = str(getattr(getattr(entity, "user", None), "id", ""))
+                break
+            if entity.type == "mention":
+                raise ValueError("Telegram usernames cannot be resolved to user IDs")
     else:
-        raise ValueError("Unsupported event type")
+        raise ValueError("Unsupported platform")
+    if target is None:
+        qq = args.get_qq()
+        if qq is None:
+            return await actor_aid(bot, event)
+        target = str(qq)
+    if not target.isascii() or not target.isdigit() or not 0 < int(target) < 2**63:
+        raise ValueError("Invalid target")
+    return await _lookup_target_aid(platform, str(int(target)))
+
+
+async def avatar_for(aid: int) -> bytes | None:
+    qq = await find_user_id(aid, "onebot v11")
+    return await network.get_qq_avatar(qq, spec=100) if qq else None

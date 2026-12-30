@@ -155,10 +155,11 @@ class DivingFish:
     async def dev_player_records(qq: int | str):
         """`~/dev/player/records`"""
         return await request_json(
-            BASE_URL + f"/dev/player/records?qq={str(qq)}", 
+            BASE_URL + "/dev/player/records",
+            params={"qq": str(qq)},
             project_name="diving-fish*/dev/player/records",
             developer_token=config.DIVING_FISH_DEVELOPER_TOKEN
-    )
+        )
 
     @staticmethod
     async def dev_player_record(shortid: int | str | list[int | str], qq: int | str) -> Optional[list]:

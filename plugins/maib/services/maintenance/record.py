@@ -45,7 +45,7 @@ async def _backfill_record_shortids(
         if chartid not in existing_chartids:
             continue
         record.shortid = chartid.shortid
-        batch = (record.qq, Server.parse(record.server), record.provider)
+        batch = (record.aid, Server.parse(record.server), record.provider)
         affected.setdefault(batch, set()).add(chartid)
     return affected
 
@@ -56,12 +56,12 @@ async def backfill_and_rebuild_achievements() -> None:
     async with get_session() as session:
         affected = await _backfill_record_shortids(session=session)
         await session.flush()
-        for (qq, server, provider), chartids in affected.items():
+        for (aid, server, provider), chartids in affected.items():
             await _update_achievements_from_records(
                 chartids=chartids,
                 server=server,
                 provider=provider,
-                qq=qq,
+                aid=aid,
                 session=session,
                 submitted_at=submitted_at,
             )

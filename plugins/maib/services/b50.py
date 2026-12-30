@@ -21,7 +21,7 @@ from nonebot import logger
 
 async def _lock_b50_cache_user(
     *,
-    qq: int,
+    aid: int,
     server: Server,
     session: AsyncSession,
     create_if_empty: bool = False,
@@ -31,16 +31,16 @@ async def _lock_b50_cache_user(
         # SQLite 无行锁，先开启写事务以避免读到旧快照。
         table = db.MaiUser.__table__
         assert isinstance(table, Table)
-        await session.execute(update(table).where(false()).values(qq=table.c.qq))
+        await session.execute(update(table).where(false()).values(aid=table.c.aid))
 
-    stmt = select(db.MaiUser).where(db.MaiUser.qq == qq).with_for_update().execution_options(populate_existing=True)
+    stmt = select(db.MaiUser).where(db.MaiUser.aid == aid).with_for_update().execution_options(populate_existing=True)
     user = await session.scalar(stmt)
     if user is not None:
         return user
 
     if not create_if_empty:
         has_scores = select(db.MaiChartAch.id).where(
-            db.MaiChartAch.qq == qq,
+            db.MaiChartAch.aid == aid,
             db.MaiChartAch.server == server,
             db.MaiChartAch.provider == DEFAULT_PROVIDER[server],
         ).exists()
@@ -49,7 +49,7 @@ async def _lock_b50_cache_user(
 
     try:
         async with session.begin_nested():
-            user = db.MaiUser(qq=qq)
+            user = db.MaiUser(aid=aid)
             session.add(user)
             await session.flush()
     except IntegrityError:
@@ -72,7 +72,7 @@ def _write_b50_cache(user: db.MaiUser, data: LMaiB50LiteData) -> None:
 
 async def _get_b50_lite(
     *,
-    qq: int,
+    aid: int,
     server: Server,
     provider: str | None,
     current_version: int | None,
@@ -91,7 +91,7 @@ async def _get_b50_lite(
     cut_version = cut_version if cut_version is not None else Versions.b50_cut_version(current_version)
 
     filters = (
-        db.MaiChartAch.qq == qq,
+        db.MaiChartAch.aid == aid,
         db.MaiChartAch.server == server,
         db.MaiChartAch.provider == provider,
     )
@@ -138,7 +138,7 @@ async def _chart_id_to_data(
     *,
     session: AsyncSession,
     chart_ids: Sequence[ChartID],
-    qq: int,
+    aid: int,
     server: Server,
     provider: str,
 ) -> dict[ChartID, ChartData]:
@@ -151,7 +151,7 @@ async def _chart_id_to_data(
         .join(db.MaiChartAch.chart)
         .where(
             tuple_(db.MaiChart.shortid, db.MaiChart.difficulty).in_(chart_ids),
-            db.MaiChartAch.qq == qq,
+            db.MaiChartAch.aid == aid,
             db.MaiChartAch.server == server,
             db.MaiChartAch.provider == provider,
         )
@@ -181,7 +181,7 @@ async def _chart_id_to_data(
 
 async def _get_b50_standard(
     *,
-    qq: int,
+    aid: int,
     lite: LMaiB50LiteData,
     session: AsyncSession
 ) -> LMaiB50Data:
@@ -190,7 +190,7 @@ async def _get_b50_standard(
     entries = await _chart_id_to_data(
         session=session,
         chart_ids=[*lite.b35_ids, *lite.b15_ids],
-        qq=qq,
+        aid=aid,
         server=lite.server,
         provider=lite.provider,
     )
@@ -208,7 +208,7 @@ async def _get_b50_standard(
 
 async def get_b50(
     *,
-    qq: int,
+    aid: int,
     server: Server,
     provider: str | None = None,
     current_version: int | None = None,
@@ -232,16 +232,16 @@ async def get_b50(
     )
 
     async with get_session() as session:
-        cache_user = await _lock_b50_cache_user(qq=qq, server=server, session=session) if should_cache else None
+        cache_user = await _lock_b50_cache_user(aid=aid, server=server, session=session) if should_cache else None
         lite = await _get_b50_lite(
-            qq=qq,
+            aid=aid,
             server=server,
             provider=provider,
             current_version=current_version,
             cut_version=cut_version,
             session=session,
         )
-        result = await _get_b50_standard(qq=qq, lite=lite, session=session)
+        result = await _get_b50_standard(aid=aid, lite=lite, session=session)
         if cache_user is not None:
             _write_b50_cache(cache_user, lite)
             await session.commit()

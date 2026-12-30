@@ -79,7 +79,7 @@ def _raise_pair_error(exc: Exception) -> None:
     raise HTTPException(status_code=400, detail="pairing_failed")
 
 
-async def _process_uploaded_payload(user_id: int, payload: str) -> None:
+async def _process_uploaded_payload(aid: int, payload: str) -> None:
     """在响应已返回后解析上传数据、写入记录并刷新派生成绩。"""
     try:
         file_data, file_version = parse_lyra_maisync_data(payload.encode("utf-8"))
@@ -88,10 +88,10 @@ async def _process_uploaded_payload(user_id: int, payload: str) -> None:
         if not file_version.startswith("v0.3."):
             raise ValueError(f"unsupported_version:{file_version}")
 
-        report = await services.achievement.ingest_records(file_data, qq=user_id)
+        report = await services.achievement.ingest_records(file_data, aid=aid)
         logger.info("maib 在线同步后台处理完成: %s", report)
     except Exception:
-        logger.exception("maib 在线同步后台处理失败: user_id=%s", user_id)
+        logger.exception("maib 在线同步后台处理失败: aid=%s", aid)
 
 
 @router.post("/api/pair")
@@ -126,11 +126,11 @@ async def upload_records(
 ) -> dict[str, object]:
     access_token = _extract_bearer_token(authorization)
     try:
-        user_id = await services.websync.authenticate_access_token(access_token)
+        aid = await services.websync.authenticate_access_token(access_token)
     except services.websync.AccessTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc) or "invalid_token") from exc
 
-    background_tasks.add_task(_process_uploaded_payload, user_id, payload.payload)
+    background_tasks.add_task(_process_uploaded_payload, aid, payload.payload)
 
     return {
         "ok": True,

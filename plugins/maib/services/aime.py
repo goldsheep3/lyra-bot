@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from nonebot_plugin_datastore import create_session as get_session
+from nonebot_plugin_locales import find_user_id
 
 from . import _models as db
-from .user import _get_or_create_from_qq, _get_maiuser
+from .user import _get_or_create
 
 
 class AimeError(Exception):
@@ -33,12 +34,10 @@ class AimeMultipleFoundError(AimeError):
 class AimeAccessFormatError(AimeError, ValueError):
     """Aime Access 格式不正确。"""
 
-_DEFAULT_HINT = "Target QQ: {qq}"
 
 class AimeFoundInfo(TypedDict):
     access: str
-    qq: int
-    hint: str
+    aid: int
 
 
 class AimeInfo(TypedDict):
@@ -53,48 +52,45 @@ def _normalize_access(access: str) -> str:
         raise AimeAccessFormatError
     return normalized
 
-async def link(access: str, *, qq: int) -> None:
+async def link(access: str, *, aid: int) -> None:
     """绑定 Aime 卡片。
 
     Args:
         access: 完整 Aime 卡号。
-        qq: 要绑定的用户 QQ 号。
+        aid: 要绑定的用户 AID。
     """
     access_code = _normalize_access(access)
 
     async with get_session() as session:
         aime = await session.get(db.Maime, access_code)
-        if aime is not None and aime.qq is not None:
-            if aime.qq == qq:
+        if aime is not None and aime.aid is not None:
+            if aime.aid == aid:
                 raise AimeAlreadyLinkedSelfError
             raise AimeAlreadyLinkedError
 
-        try:
-            await _get_or_create_from_qq(qq=qq, session=session)
-        except IntegrityError:
-            await session.rollback()
+        await _get_or_create(aid=aid, session=session)
 
         now = datetime.now(timezone.utc)
         if aime is None:
             session.add(db.Maime(
                 access=access_code,
                 access4=access_code[-4:],
-                qq=qq,
+                aid=aid,
                 create_at=now))
         else:
             result = await session.execute(
                 update(db.Maime)
                 .where(
                     db.Maime.access == access_code,
-                    db.Maime.qq.is_(None)
+                    db.Maime.aid.is_(None)
                 )
-                .values(qq=qq, create_at=now)
+                .values(aid=aid, create_at=now)
                 .returning(db.Maime.access)
             )
             if result.scalar_one_or_none() is None:
                 await session.rollback()
-                if aime := await session.get(db.Maime, access_code):
-                    if aime.qq == qq:
+                if aime := await session.get(db.Maime, access_code, populate_existing=True):
+                    if aime.aid == aid:
                         raise AimeAlreadyLinkedSelfError
                     raise AimeAlreadyLinkedError
                 raise AimeError
@@ -102,20 +98,20 @@ async def link(access: str, *, qq: int) -> None:
             await session.commit()
         except IntegrityError:
             await session.rollback()
-            if aime := await session.get(db.Maime, access_code):
-                if aime.qq == qq:
+            if aime := await session.get(db.Maime, access_code, populate_existing=True):
+                if aime.aid == aid:
                     raise AimeAlreadyLinkedSelfError
                 raise AimeAlreadyLinkedError
             raise AimeError
             
 
 
-async def unlink(access: str, *, qq: int) -> None:
+async def unlink(access: str, *, aid: int) -> None:
     """解绑 Aime 卡片。
 
     Args:
         access: 要解绑的完整 Aime 卡号。
-        qq: 请求解绑的用户 QQ 号。
+        aid: 请求解绑的用户 AID。
     """
     access_code = _normalize_access(access)
 
@@ -123,18 +119,18 @@ async def unlink(access: str, *, qq: int) -> None:
         aime = await session.get(db.Maime, access_code)
         if aime is None:
             raise AimeNotFoundError
-        if aime.qq is None:
+        if aime.aid is None:
             raise AimeNotLinkedError
-        if aime.qq != qq:
+        if aime.aid != aid:
             raise AimeNotOwnerError
 
         result = await session.execute(
             update(db.Maime)
             .where(
                 db.Maime.access == access_code,
-                db.Maime.qq == qq
+                db.Maime.aid == aid
             )
-            .values(qq=None)
+            .values(aid=None)
             .returning(db.Maime.access)
         )
         if result.scalar_one_or_none() is None:
@@ -157,16 +153,11 @@ async def find(access: str) -> Optional[AimeFoundInfo]:
 
     async with get_session() as session:
         aime = await session.get(db.Maime, access_code)
-        if aime is None or aime.qq is None:
+        if aime is None or aime.aid is None:
             return None
-        qq = aime.qq
-        user = await _get_maiuser(qq=qq, session=session)
-        # TODO
-        hint = getattr(user, 'hint', None) or _DEFAULT_HINT.format(qq=qq)
         return AimeFoundInfo(
             access=aime.access,
-            qq=aime.qq,
-            hint=hint
+            aid=aime.aid,
         )
 
 
@@ -182,7 +173,7 @@ async def find_by_access4(access4: str) -> AimeFoundInfo:
     async with get_session() as session:
         stmt = (
             select(db.Maime)
-            .where(db.Maime.access4 == access4, db.Maime.qq.is_not(None))
+            .where(db.Maime.access4 == access4, db.Maime.aid.is_not(None))
             .limit(2)
         )
         result = await session.execute(stmt)
@@ -193,29 +184,24 @@ async def find_by_access4(access4: str) -> AimeFoundInfo:
             raise AimeMultipleFoundError
         else:
             aime = aimes[0]
-            assert aime.qq is not None
-            qq = aime.qq
-            user = await _get_maiuser(qq=qq, session=session)
-            # TODO
-            hint = getattr(user, 'hint', None) or _DEFAULT_HINT.format(qq=qq)
+            assert aime.aid is not None
             return AimeFoundInfo(
                 access=aime.access,
-                qq=aime.qq,
-                hint=hint
+                aid=aime.aid,
             )
 
 
-async def list_for_user(*, qq: int) -> list[AimeInfo]:
+async def list_for_user(*, aid: int) -> list[AimeInfo]:
     """列出用户绑定的所有 Aime 卡片。
 
     Args:
-        qq: 要查询的用户 QQ 号。
+        aid: 要查询的用户 AID。
     """
     async with get_session() as session:
         rows = (
             await session.execute(
                 select(db.Maime.access, db.Maime.create_at)
-                .where(db.Maime.qq == qq)
+                .where(db.Maime.aid == aid)
                 .order_by(db.Maime.create_at, db.Maime.access)
             )
         ).all()
@@ -223,3 +209,11 @@ async def list_for_user(*, qq: int) -> list[AimeInfo]:
             AimeInfo(access=access, create_at=create_at)
             for access, create_at in rows
         ]
+
+
+async def owner_hint(*, aid: int) -> str:
+    """暂未提供自定义留言，直接查询卡主当前绑定的 QQ。"""
+    qq = await find_user_id(aid, "onebot v11")
+    if qq is None:
+        return "……他好像忘记写了（"
+    return f"我的QQ是{qq}，你可以直接添加好友。"

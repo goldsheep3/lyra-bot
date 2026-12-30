@@ -1,3 +1,4 @@
+# 其实这个文件还没重构，但因为几乎没人用了所以不影响
 from typing import Optional, TypedDict
 import hashlib
 import secrets
@@ -5,7 +6,7 @@ import string
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
 
@@ -67,20 +68,7 @@ def _normalize_device_name(device_name: Optional[str]) -> str:
     return normalized[:128]
 
 
-async def _revoke_user_token(*, qq: int, now: datetime, session: AsyncSession) -> None:
-    rows = (
-        await session.execute(
-            select(db.MaiSync).where(
-                db.MaiSync.qq == qq,
-                db.MaiSync.token_revoked.is_(False),
-            )
-        )
-    ).scalars().all()
-    for row in rows:
-        row.token_revoked = True
-
-
-async def exchange_pairing_code2(
+async def _exchange_pairing_code(
     code: str,
     *,
     session: AsyncSession,
@@ -92,7 +80,6 @@ async def exchange_pairing_code2(
     normalized_device_name = _normalize_device_name(device_name)
     code_hash = _hash_text(normalized_code)
 
-    now = datetime.now(timezone.utc)
     pairing = (
         await session.execute(
             select(db.MaiSync).where(db.MaiSync.pairing_code == code_hash)
@@ -103,12 +90,26 @@ async def exchange_pairing_code2(
         raise PairingCodeError("invalid_code")
     if pairing.pairing_used_at is not None:
         raise PairingCodeError("used_code")
-    if pairing.pairing_expires_at <= now:
+    now = datetime.now(timezone.utc)
+    expires = pairing.pairing_expires_at
+    if (expires if expires.tzinfo else expires.replace(tzinfo=timezone.utc)) <= now:
         raise PairingCodeError("expired_code")
-
-    pairing.pairing_used_at = now
-
-    await _revoke_user_token(qq=pairing.qq, now=now, session=session)
+    # SQLite 的 DATETIME 是文本。统一用 UTC 时间点比较，兼容历史 ISO 偏移和无时区 UTC。
+    expiry = db.MaiSync.pairing_expires_at
+    if session.get_bind().dialect.name == "sqlite":
+        valid = func.julianday(expiry) > func.julianday("now")
+    else:
+        valid = expiry > func.clock_timestamp()
+    claimed = await session.scalar(
+        update(db.MaiSync).where(
+            db.MaiSync.id == pairing.id,
+            db.MaiSync.pairing_code == code_hash,
+            db.MaiSync.pairing_used_at.is_(None),
+            valid,
+        ).values(pairing_used_at=now).returning(db.MaiSync.id).execution_options(synchronize_session=False)
+    )
+    if claimed is None:
+        raise PairingCodeError("used_code")
 
     plain_token = _generate_access_token()
     token_hash = _hash_text(plain_token)
@@ -120,10 +121,10 @@ async def exchange_pairing_code2(
     pairing.token_used_at = now
     pairing.token_revoked = False
 
-    return pairing.qq, plain_token
+    return pairing.aid, plain_token
 
 
-async def authenticate_access_token2(
+async def _authenticate_access_token(
     access_token: str,
     *,
     session: AsyncSession,
@@ -142,13 +143,13 @@ async def authenticate_access_token2(
         raise AccessTokenError("invalid_token")
 
     token.token_used_at = datetime.now(timezone.utc)
-    return token.qq
+    return token.aid
 
 class PairingHash(TypedDict):
     secret: str
     hash: str
     
-async def get_new_hash(session: AsyncSession) -> PairingHash:
+async def _get_new_hash(*, session: AsyncSession) -> PairingHash:
     """生成哈希值，且保证数据库中无碰撞"""
     length = _PAIRING_CODE_LENGTH
     alpha = _PAIRING_CODE_ALPHABET
@@ -163,33 +164,30 @@ async def get_new_hash(session: AsyncSession) -> PairingHash:
             return PairingHash(secret=secret, hash=hash)
 
 
-async def create_pairing_code(*, qq: int, expire_seconds: int = 300) -> PairingCodeIssueResult:
+async def create_pairing_code(*, aid: int, expire_seconds: int = 300) -> PairingCodeIssueResult:
     """创建并返回最新配对码。
 
     Args:
-        qq: 要配对的用户 QQ 号。
+        aid: 要配对的用户 AID。
         expire_seconds: 配对码有效期，单位为秒。
     """
     ttl_seconds = max(60, min(expire_seconds, 600))
     
     async with get_session() as session:
-        maiuser = await user._get_maiuser(qq=qq, session=session)  # 确保用户存在
-        if maiuser is None:
-            user._create_maiuser(qq=qq, session=session)
-            await session.commit()
+        await user._get_or_create(aid=aid, session=session)
 
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=ttl_seconds)
 
-        pairing_hash = await get_new_hash(session)
+        pairing_hash = await _get_new_hash(session=session)
 
         # 每用户只保留一条记录：重新申请配对码时直接覆盖旧记录，
         # 旧配对码与旧 token 一并作废。
         row = (
-            await session.execute(select(db.MaiSync).where(db.MaiSync.qq == qq))
+            await session.execute(select(db.MaiSync).where(db.MaiSync.aid == aid))
         ).scalar_one_or_none()
         if row is None:
-            row = db.MaiSync(qq=qq)
+            row = db.MaiSync(aid=aid)
             session.add(row)
         row.pairing_code = pairing_hash["hash"]
         row.pairing_created_at = now
@@ -210,7 +208,7 @@ async def create_pairing_code(*, qq: int, expire_seconds: int = 300) -> PairingC
 
 
 async def exchange_pairing_code(*, code: str, device_id: str, device_name: Optional[str] = None) -> tuple[int, str]:
-    """使用配对码换取 access token，返回用户 QQ。
+    """使用配对码换取 access token，返回用户 AID。
 
     Args:
         code: 待交换的配对码。
@@ -218,17 +216,17 @@ async def exchange_pairing_code(*, code: str, device_id: str, device_name: Optio
         device_name: 可选的设备显示名称。
     """
     async with get_session() as session:
-        r = await exchange_pairing_code2(code, session=session, device_id=device_id, device_name=device_name)
+        r = await _exchange_pairing_code(code, session=session, device_id=device_id, device_name=device_name)
         await session.commit()
     return r
 
 async def authenticate_access_token(access_token: str) -> int:
-    """验证 access token 并返回用户 QQ。
+    """验证 access token 并返回用户 AID。
 
     Args:
         access_token: 要验证的访问令牌。
     """
     async with get_session() as session:
-        r = await authenticate_access_token2(access_token, session=session)
+        r = await _authenticate_access_token(access_token, session=session)
         await session.commit()
     return r

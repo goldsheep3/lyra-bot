@@ -61,7 +61,7 @@ class MaiAlias:
     shortid: int
     name: str
     create_at: datetime
-    create_qq: int | None
+    provider: str
     create_by: int | None = None
     id: int | None = None
 
@@ -73,7 +73,7 @@ class MaiChartAch:
     difficulty: int
     server: Server
     provider: str
-    qq: int | None
+    aid: int | None
     achievement: Achievement  # 万分之一百分点，100% = 1_000_000
     dxscore: int = 0
     dxscore_max: int = 0
@@ -122,6 +122,8 @@ class MaiChartAch:
             raise TypeError("只能接受 MaiChartAch")
         if self.shortid != other.shortid or self.difficulty != other.difficulty:
             raise ValueError("只能操作相同谱面的成绩数据")
+        if self.aid != other.aid or self.provider != other.provider:
+            raise ValueError("成绩归属或来源不同")
         if self.server != other.server:
             raise ValueError("只能操作相同服务器的成绩数据")
 
@@ -162,7 +164,7 @@ class MaiChartAch:
             combo=max(self.combo, other.combo),
             sync=max(self.sync, other.sync),
             update_at=datetime.now(),
-            qq=self.qq,
+            aid=self.aid,
             provider=self.provider or other.provider,
         )
 
@@ -178,7 +180,7 @@ class MaiChartAch:
             difficulty=self.difficulty,
             server=self.server,
             provider=self.provider,
-            qq=self.qq,
+            aid=self.aid,
             achievement=self.achievement,
             dxscore=self.dxscore,
             dxscore_max=self.dxscore_max,
@@ -237,7 +239,7 @@ class MaiChart:
                 difficulty=self.difficulty,
                 server=server,
                 provider='unknown',
-                qq=None,
+                aid=None,
                 achievement=-1_000_000,
             )
         return ach
@@ -481,13 +483,11 @@ def _empty_dxrating_data() -> LMaiDXRatingData:
 
 @dataclass
 class MaiUser:
-    qq: int
-    tg: int | None = None
+    aid: int
     username: str = ''
     default_server: Server = Server.CN
     plate_version: int | None = None
     plate_code: int | None = None
-    diving_fish_sub: int | None = None
     diving_check_at: datetime = DEFAULT_DATETIME
 
     jp_current_version: int = 0
@@ -597,7 +597,7 @@ class MaiRecord:
     difficulty: int
     server: Server
     provider: str
-    qq: int
+    aid: int
     category: Literal["history", "best"]
     achievement: int
     dxscore: int
@@ -611,7 +611,7 @@ class MaiRecord:
         ach: MaiChartAch,
         title: str,
         cabinet: Literal["SD", "DX"],
-        qq: int,
+        aid: int,
         category: Literal["history", "best"],
         *,
         play_at: datetime | None = None,
@@ -626,7 +626,7 @@ class MaiRecord:
             difficulty=ach.difficulty,
             server=Server.parse(ach.server),
             provider=ach.provider,
-            qq=qq,
+            aid=aid,
             category=category,
             achievement=ach.achievement,
             dxscore=ach.dxscore,
@@ -640,7 +640,7 @@ class MaiRecord:
     def hash(self) -> str:
         """生成用于数据库进行校验的记录哈希"""
         payload = {
-            "qq": self.qq,
+            "aid": self.aid,
             "title": self.title.strip(),
             "cabinet": self.cabinet.upper(),
             "difficulty": self.difficulty,

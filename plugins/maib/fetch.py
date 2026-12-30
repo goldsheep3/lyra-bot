@@ -434,14 +434,14 @@ async def _sync_aliases() -> None:
     """[fetch 7/7] 同步别名库数据"""
     if yuzuchan_alias_list := (await network.YuzuChaN.yuzuchan_alias_list()):
         yuzuchan_aliases = _collect_yuzuchan_aliases(yuzuchan_alias_list)
-        await services.maintenance.alias.sync_aliases(yuzuchan_aliases, create_qq=-101)
+        await services.maintenance.alias.sync_aliases(yuzuchan_aliases, provider="yuzuchan")
         logger.info(f"[fetch 7/7] 同步 yuzuchan 别名数据完成 ({len(yuzuchan_aliases)} 条)")
     else:
         logger.warning("[fetch 7/7] 未获取到 yuzuchan 别名数据")
 
     if lxns_alias_list := (await network.Lxns.lx_alias_list()):
         lxns_aliases = _collect_lxns_aliases(lxns_alias_list)
-        await services.maintenance.alias.sync_aliases(lxns_aliases, create_qq=-102)
+        await services.maintenance.alias.sync_aliases(lxns_aliases, provider="lxns")
         logger.info(f"[fetch 7/7] 同步 lxns 别名数据完成 ({len(lxns_aliases)} 条)")
     else:
         logger.warning("[fetch 7/7] 未获取到 lxns 别名数据")

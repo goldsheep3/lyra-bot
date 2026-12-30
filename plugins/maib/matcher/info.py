@@ -1,17 +1,13 @@
-from typing import Any
-
-from nonebot import on_regex, logger
+from nonebot import on_regex
 from nonebot.params import RegexGroup
 from nonebot.internal.matcher import Matcher
-from nonebot.adapters import Event
-from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
-from nonebot.adapters.telegram import Event as TGEvent
+from nonebot.adapters import Bot, Event
 
 from .. import services, image_gen
 from ..utils.enums import ServerScope
 from ..utils.models import MaiData
 from . import Reply, reply, sync
-from .context import ArgsParser, get_or_create_maiuser
+from .context import ArgsParser, actor_aid, query_aid
 from .message import build_msg
 
 mai_info = on_regex(r"^(id|info)(\d+)\s*(.*)$", priority=10, block=True)
@@ -20,7 +16,7 @@ mai_what_song = on_regex(r"^(.+?)是什么歌([?？]?)$", priority=10, block=Tru
 
 
 @mai_info.handle()
-async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
+async def mai_info_handled(bot: Bot, event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
     """处理命令: id11451 / info11451"""
     _, short_id, args_text = groups
     
@@ -32,72 +28,28 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
 
     # 解析命令参数
     args = ArgsParser(args_text.strip())
-    sender_user_id = int(event.get_user_id())
     scope: ServerScope = args.get_scope() or ServerScope.ALL
 
-    # 解析用户
-    at_qq = None
-    parsed_qq = None
-    sender_qq = None
-    sender_username = "maimai"
+    try:
+        target_aid = await query_aid(bot, event, args)
+    except ValueError:
+        await matcher.finish(await reply("b50.target_not_found"))
+        return
 
-    if isinstance(event, OneBotV11Event):
-        parsed_qq = args.get_user()
-        sender_qq = sender_user_id
-        for segment in event.get_message():
-            if segment.type == "at":
-                at_qq = int(segment.data["qq"])
-                break
-
-    elif isinstance(event, TGEvent):
-        parsed_qq = None  # Telegram 目前不支持文本参数解析 QQ，预留接口但暂不启用
-        sender_qq = await services.user.get_qq_from_telegram(tg_id=sender_user_id)
-
-        if from_ := getattr(event, "from_", None):
-            sender_username = from_.username or from_.first_name or "maimai"
-            
-        at_qq = None  # Telegram 暂不支持 at
-
-    # 确定最终被查询人 (优先级：at 目标 > 文本传参 > 发送者自己)
-    target_qq = at_qq or parsed_qq or sender_qq
-    is_querying_self = (target_qq is not None and target_qq == sender_qq)
-
-    # 2. 同步水鱼数据 (仅当 target_mu 存在且 scope 为 CN 或 ALL 时)
-    if (target_qq is not None) and (scope in [ServerScope.CN, ServerScope.ALL]):
-        try:
-            # info：命中缓存则跳过强制同步（b50/sytb 保持强制刷新）
-            report = await sync.check_sync_cn(qq=target_qq, ignore_cache_expire=False)
-            if report and report.imageabled:
-                if not is_querying_self:
-                    # 查询他人：简化提示
-                    sync_payload = [
-                        ("at", (sender_username, sender_user_id)),
-                        ("text", await reply("b50.other_updated"))
-                    ]
-                else:
-                    # 查询自己：展示详细的同步报告
-                    diff_img = report.build_image()
-                    assert diff_img is not None
-                    sync_payload = [
-                        ("at", (sender_username, sender_user_id)),
-                        ("text", f" 已同步水鱼数据，{report.build_summary()}"),
-                        ("image", image_gen.get_image_bytes(diff_img)),
-                    ]
-                await build_msg(matcher, event, sync_payload, tag='send')
-        except Exception as e:
-            logger.warning(f"强制刷新水鱼数据失败: {e}")
+    if scope in (ServerScope.CN, ServerScope.ALL):
+        await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid)
 
     # 查询乐曲信息
     maidata = await services.catalog.get_maidata(
         shortid,
-        qq=target_qq,
+        aid=target_aid,
         scope=scope,
     )
     if maidata is None:
         await matcher.finish(await reply("info.maidata_not_found", short_id=shortid))
         return
 
-    maiuser = await services.user.get_or_create_from_qq(qq=target_qq) if target_qq is not None else None
+    maiuser = await services.user.get_or_create(aid=target_aid)
     info_box = image_gen.draw_info_board(maidata, maiuser=maiuser)
     info_box_bytes = image_gen.get_image_bytes(info_box)
     
@@ -106,27 +58,22 @@ async def mai_info_handled(event: Event, matcher: Matcher, groups: tuple = Regex
         ("image", info_box_bytes)
     ]
     
-    # 如果未绑定或获取用户信息失败，提示绑定以获取更多信息
-    if target_qq is None:
-        payload.append(("text", await reply("link.get_more_info")))
-        
     await build_msg(matcher, event, payload, tag='finish')
 
 @mai_what_song.handle()
-async def mai_what_song_handled(event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
+async def mai_what_song_handled(bot: Bot, event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
     """处理命令: xxx是什么歌"""
     keyword, all_tag = groups
     blur_search = bool(all_tag and all_tag.strip() in ['?', '？'])
     keyword = keyword.strip(' ')
 
-    maiuser = await get_or_create_maiuser(event)
-    qq = maiuser.qq
+    maiuser = await services.user.get_or_create(aid=await actor_aid(bot, event))
 
     try:
         # 搜索歌曲
         mdt_list = await services.catalog.search_maidata(
             keyword,
-            qq=qq,
+            aid=maiuser.aid,
             mode="blur" if blur_search else "smart",
         )
     except ValueError as exc:

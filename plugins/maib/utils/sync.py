@@ -135,7 +135,7 @@ def _parse_play_time(value: Any) -> datetime | None:
 
 
 def normalize_record(
-    record: Mapping[str, Any], *, qq: int, submitted_at: datetime | None = None,
+    record: Mapping[str, Any], *, aid: int, submitted_at: datetime | None = None,
 ) -> MaiRecord:
     title = str(record.get('title', '')).strip()
     if not title:
@@ -163,7 +163,7 @@ def normalize_record(
         difficulty=difficulty,
         server=server,
         provider=DEFAULT_PROVIDER[server],
-        qq=qq,
+        aid=aid,
         category=record_type,
         achievement=achievement,
         dxscore=int(record.get('dxscore', 0)),
@@ -186,7 +186,7 @@ def _format_invalid_diff_title(record: Mapping[str, Any]) -> str:
 # For: `/webapi/__init__.py`, `~/matcher/sync.py`
 
 def build_records(
-    file_data: Sequence[object], *, qq: int, submitted_at: datetime | None = None,
+    file_data: Sequence[object], *, aid: int, submitted_at: datetime | None = None,
 ) -> MaiRecordBox:
     records = MaiRecordBox()
     submitted_at = submitted_at or datetime.now(timezone.utc)
@@ -196,7 +196,7 @@ def build_records(
             continue
         title = str(raw_record.get('title', '')).strip() or 'Unknown'
         try:
-            record = normalize_record(raw_record, qq=qq, submitted_at=submitted_at)
+            record = normalize_record(raw_record, aid=aid, submitted_at=submitted_at)
             records.add(record)
         except KeyError:
             diff = str(raw_record.get('diff', '?'))
@@ -210,7 +210,7 @@ def build_records(
 async def build_legacy_lyra_ach_list(
     file_data: Sequence[object],
     *,
-    user_id: int,
+    aid: int,
     resolve_shortid: Callable[[str, str], Awaitable[tuple[Optional[int], str]]],
 ) -> LegacyLyraImportResult:
     """将旧版导入 JSON 转换成可入库的成绩对象列表。"""
@@ -223,6 +223,8 @@ async def build_legacy_lyra_ach_list(
             continue
         try:
             parsed = normalize_legacy_lyra_record(record)
+            if parsed.server != Server.JP:
+                raise ValueError("Legacy LyraSync only supports JP")
             cache_key = (parsed.title, parsed.record_type)
 
             if cache_key not in title_type_cache:
@@ -246,7 +248,7 @@ async def build_legacy_lyra_ach_list(
                     difficulty=parsed.difficulty,
                     server=parsed.server,
                     provider='lyrasync-oto',
-                    qq=user_id,
+                    aid=aid,
                     achievement=round(parsed.achievement * 10_000),
                     dxscore=parsed.dxscore,
                     combo=parsed.combo,
@@ -266,7 +268,21 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
     """将单条原始 record 字典解析为 MaiChartAch 对象，若无效则返回 None"""
     shortid = record.get("song_id")
     level_idx = record.get("level_index")
-    if not shortid or level_idx is None:
+    if type(shortid) is not int or not 0 < shortid < 2**31:
+        return None
+    if type(level_idx) is not int or not 0 <= level_idx <= 4:
+        return None
+    if "achievements" not in record or isinstance(record["achievements"], bool):
+        return None
+    try:
+        achievement = round(float(record["achievements"]) * 10_000)
+        dxscore = int(record.get("dxScore", 0))
+        play_at = _parse_play_time(record.get("play_time"))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if not 0 <= achievement <= 1_010_000 or not 0 <= dxscore < 2**31:
+        return None
+    if not all(isinstance(record.get(key, ""), str) for key in ("fc", "fs")):
         return None
 
     return MaiChartAch(
@@ -274,13 +290,13 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         difficulty=level_idx + 2,
         server=server,
         provider='diving-fish',
-        qq=record.get("user_id"),
-        achievement=round(float(record.get("achievements", 0.0)) * 10_000),
-        dxscore=record.get("dxScore", 0),
+        aid=None,
+        achievement=achievement,
+        dxscore=dxscore,
         combo=Combos.find_id(record.get("fc", "").lower()) or 0,
         sync=Syncs.find_id(record.get("fs", "").lower()) or 0,
         update_at=datetime.now(timezone.utc),
-        play_at=_parse_play_time(record.get('play_time')),
+        play_at=play_at,
     )
 
 def parse_sy_player_record(maidata: MaiData, records: list, server: Server = Server.CN) -> MaiData:
@@ -296,9 +312,9 @@ def parse_sy_player_record(maidata: MaiData, records: list, server: Server = Ser
     return maidata        
 
 # For: `~/matcher/sync.py`
-def get_sy_records(records: list[dict]) -> list[MaiChartAch]:
-    """解析水鱼记录为成就对象"""
+def get_sy_records(records: Sequence[object]) -> list[MaiChartAch]:
+    """跳过单条格式错误或不支持的谱面，由调用方统计失败数。"""
     return [
         ach for record in records 
-        if (ach := _parse_single_sy_record(record)) is not None
+        if isinstance(record, dict) and (ach := _parse_single_sy_record(record)) is not None
     ]

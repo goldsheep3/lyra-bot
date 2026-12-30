@@ -1,11 +1,11 @@
 from nonebot import logger, on_regex
-from nonebot.adapters import Event
+from nonebot.adapters import Bot, Event
 from nonebot.internal.matcher import Matcher
 from nonebot.params import RegexDict
 
 from .. import services
 from . import Reply, reply
-from .context import get_or_create_maiuser
+from .context import actor_aid
 
 maime_link = on_regex(
     r"^/?(?:绑定|link|bind)\s*(?:aime|卡号|卡片)\s*(?P<access>\d{4}(?:[\s-]?\d{4}){4})\s*$",
@@ -30,14 +30,9 @@ maime_list = on_regex(
 )
 
 
-async def _resolve_qq(event: Event, matcher: Matcher) -> int:
-    """在 AID 迁移前沿用现有的跨平台 QQ 解析。"""
-    maiuser = await get_or_create_maiuser(event)
-    return maiuser.qq
-
-
 @maime_link.handle()
 async def aime_link(
+    bot: Bot,
     event: Event,
     matcher: Matcher,
     groups: dict = RegexDict(),
@@ -45,10 +40,10 @@ async def aime_link(
 ):
     """处理命令: 绑定(aime|卡号|卡片) <aime卡号>。"""
     access: str = groups.get("access", "")
-    qq = await _resolve_qq(event, matcher)
+    aid = await actor_aid(bot, event)
 
     try:
-        await services.aime.link(access, qq=qq)
+        await services.aime.link(access, aid=aid)
     except services.aime.AimeAlreadyLinkedSelfError:
         await matcher.finish(await reply("maime.link.error.linked_self"))
     except services.aime.AimeAlreadyLinkedError:
@@ -62,6 +57,7 @@ async def aime_link(
 
 @maime_unlink.handle()
 async def aime_unlink(
+    bot: Bot,
     event: Event,
     matcher: Matcher,
     groups: dict = RegexDict(),
@@ -69,10 +65,10 @@ async def aime_unlink(
 ):
     """处理命令: 解绑(aime|卡号|卡片) <aime卡号>。"""
     access: str = groups.get("access", "")
-    qq = await _resolve_qq(event, matcher)
+    aid = await actor_aid(bot, event)
 
     try:
-        await services.aime.unlink(access, qq=qq)
+        await services.aime.unlink(access, aid=aid)
     except services.aime.AimeNotFoundError:
         await matcher.finish(await reply("maime.unlink.error.not_found"))
     except services.aime.AimeNotOwnerError:
@@ -86,6 +82,7 @@ async def aime_unlink(
 
 @maime_lost.handle()
 async def aime_lost(
+    bot: Bot,
     event: Event,
     matcher: Matcher,
     groups: dict = RegexDict(),
@@ -94,7 +91,7 @@ async def aime_lost(
     """处理命令: 拾获(aime|卡号|卡片) <aime卡号>。"""
     raw_access: str = groups.get("access", "")
     normalized = raw_access.replace(" ", "").replace("-", "")
-    qq = await _resolve_qq(event, matcher)
+    aid = await actor_aid(bot, event)
 
     try:
         if len(normalized) == 20:
@@ -111,21 +108,22 @@ async def aime_lost(
 
     if aime is None:
         await matcher.finish(await reply("maime.lost.error.not_found"))
-    if aime["qq"] == qq:
+    if aime["aid"] == aid:
         await matcher.finish(await reply("maime.lost.error.self"))
 
     access = aime["access"] if len(normalized) == 20 else aime["access"][:4] + "*" * 12 + aime["access"][-4:]
+    hint = await services.aime.owner_hint(aid=aime["aid"])
     await matcher.finish(
-        await reply("maime.lost.find", card=access, hint=aime["hint"])
+        await reply("maime.lost.find", card=access, hint=hint)
     )
 
 
 @maime_list.handle()
-async def aime_list(event: Event, matcher: Matcher, groups: dict = RegexDict(), reply: Reply = reply):
+async def aime_list(bot: Bot, event: Event, matcher: Matcher, groups: dict = RegexDict(), reply: Reply = reply):
     """处理命令: 查看卡片。"""
     full = groups.get("full") is not None
-    qq = await _resolve_qq(event, matcher)
-    aime_list = await services.aime.list_for_user(qq=qq)
+    aid = await actor_aid(bot, event)
+    aime_list = await services.aime.list_for_user(aid=aid)
 
     if not aime_list:
         await matcher.finish(await reply("maime.list.empty"))

@@ -2,21 +2,6 @@
 plugin_name: "maib / 小梨音ゲーコア"
 help: "操作説明"
 
-# link の検索と連携
-link:
-  query_disabled: "現在、クエリ機能は開発中だから、もう少し待っててね！"
-  only_qq: "この操作は QQ でしか使えないよ"
-  tip: "他のプラットフォームの LyraBot で以下のコマンドを入力して、連携を完了してね。この情報は5分間有効だよ"
-  invalid_hash: "ハッシュ値が無効か、有効期限が切れているよ"
-  not_found: "一致する連携情報が見つからなかったよ"
-  success: "連携できたよ！"
-  unlink_success: "連携を解除したよ！"
-  not_platform: "不明なプラットフォームだよ"
-  # NOTE: 「绑定link」は中国語コマンドのみ対応のため翻訳しないこと
-  not_linked: "まだ QQ 番号が連携されていないみたい～「绑定link」で連携してみてね"
-  onebot_no_bind: "直接操作できる（）QQ アカウント同士は連携できないよ"
-  get_more_info: "まだ QQ 番号が連携されていないけど、連携するとプレイデータを同期できるよ！"
-
 # ra_calc
 rc:
   help: |-
@@ -100,7 +85,7 @@ b50:
         [CN|JP] で中国版または日本版の成績画像を指定する
         日本版の成績画像を生成するには、先に lyra-sync で日本版の成績データをアップロードする必要がある
   all_not_supported: "混合成績画像はまだ開発中だから、今は使えないよqwq"
-  qq_parsing_failed: "適切なクエリ対象が見つからなかったよ……？管理者に確認してね"
+  target_not_found: "適切なクエリ対象が見つからなかったよ……？管理者に確認してね"
   drawing: "小梨が b50 画像を描画中だから、ちょっと待っててね……"
   other_updated: "クエリ対象のスコアデータが更新されていたから、最新版に更新しておいたよ！"
   no_jp_data: "日本サーバーのデータがないよ！lyra-sync で成績をアップロードしてからもう一度試してね！"
@@ -165,7 +150,6 @@ maime:
 error:
   low_memory: "現在低メモリモードのため、この機能の画像生成を一時停止しているにゃ( ๑ŏ ﹏ ŏ๑ )"
   invalid_user_id: "str 形式の user_id を解析できない: {raw_uid}"
-  user_not_found: "連携済みの QQ アカウントが見つからないから、先に link 機能で QQ 番号を連携してね"
   unexpected: "未対応のプラットフォームだよ"
   common: "予期せぬエラーが起きたから、管理者に確認してねqwq"
   platform_not_supported: "予期せぬエラー（Platform Not Supported）が起きたから、管理者に確認してねqwq"

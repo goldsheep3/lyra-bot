@@ -2,20 +2,6 @@
 plugin_name: "maib / Xiaoli Rhythm Game Core"
 help: "Help"
 
-# Link lookup and binding
-link:
-  query_disabled: "The query feature is under development. Please look forward to it!"
-  only_qq: "This operation is only supported via QQ"
-  tip: "Please enter the following command in LyraBot on another platform to complete the binding. This information is valid for five minutes."
-  invalid_hash: "The provided hash value is invalid or has expired"
-  not_found: "No matching binding information found"
-  success: "Binding successful!"
-  unlink_success: "Unbinding successful!"
-  not_platform: "Unknown platform"
-  not_linked: "You don't seem to have bound a QQ number yet~ Please try using \"bind link\" to bind"
-  onebot_no_bind: "QQ accounts that can be directly operated () cannot be bound to each other"
-  get_more_info: "You haven't bound a QQ number yet. Once bound, you can sync your gameplay data!"
-
 # ra_calc
 rc:
   help: |-
@@ -97,7 +83,7 @@ b50:
         [CN|JP] specifies whether to generate an image for the Chinese or Japanese server
         To generate a Japanese-server score image, first upload your Japanese-server score data via lyra-sync
   all_not_supported: "Mixed score images are still under development and cannot be used yet qwq"
-  qq_parsing_failed: "Lyra couldn't find a suitable query target...? Please contact the guardian to confirm"
+  target_not_found: "Lyra couldn't find a suitable query target...? Please contact the guardian to confirm"
   drawing: "Lyra is drawing the b50 image, please wait..."
   other_updated: "Lyra noticed that the queried target's Suiyu data has been updated and has updated it to the latest!"
   no_jp_data: "You don't have JP server data yet! Please upload your scores via lyra-sync and try again!"
@@ -162,7 +148,6 @@ maime:
 error:
   low_memory: "Currently in low memory mode, image generation for this feature has been paused meow ( ๑ŏ ﹏ ŏ๑ )"
   invalid_user_id: "Unable to parse str-format user_id: {raw_uid}"
-  user_not_found: "No bound QQ account found. Please use the link feature to bind your QQ number first"
   unexpected: "Unsupported platform type"
   common: "Lyra encountered an unexpected error. Please contact the guardian to confirm qwq"
   platform_not_supported: "Unexpected error (Platform Not Supported). Please contact the guardian to confirm qwq"

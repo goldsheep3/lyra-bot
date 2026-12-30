@@ -42,7 +42,7 @@ def _chunk_dict(data: dict[str, int], size: int) -> Iterator[dict[str, int]]:
 
 def _new_record_dict(record: MaiRecord) -> dict:
     return {
-        "qq": record.qq,
+        "aid": record.aid,
         "hash": record.hash,
         "shortid": record.shortid,
         "title": record.title,
@@ -59,7 +59,7 @@ def _new_record_dict(record: MaiRecord) -> dict:
         "update_at": record.update_at,
     }
 
-async def update_records(*, records: Sequence[MaiRecord], qq: int, session: AsyncSession) -> RecordUpdateResult:
+async def update_records(*, records: Sequence[MaiRecord], aid: int, session: AsyncSession) -> RecordUpdateResult:
     """批量写入 MaiRecord"""
     if not records:
         return RecordUpdateResult(affected_chartids=set(), unmatched=set())
@@ -71,7 +71,8 @@ async def update_records(*, records: Sequence[MaiRecord], qq: int, session: Asyn
 
     # _t0 = time.perf_counter()
     for record in records:
-        record.qq = qq
+        if record.aid != aid:
+            raise ValueError("Mixed record ownership")
         shortid = shortid_map.get(MaiDataTitleKey(record.title, record.cabinet))
         if shortid is None:
             result["unmatched"].add(

@@ -43,17 +43,17 @@ def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = Non
 
 async def _refresh_single_user_dxrating_cache(
     *,
-    qq: int,
+    aid: int,
     server: Server,
     session: AsyncSession,
 ) -> None:
     # _t0 = time.perf_counter()
-    user = await b50._lock_b50_cache_user(qq=qq, server=server, session=session, create_if_empty=True)
+    user = await b50._lock_b50_cache_user(aid=aid, server=server, session=session, create_if_empty=True)
     # logger.info(f"[PERF]       lock_b50_cache_user: {time.perf_counter()-_t0:.3f}s")
     assert user is not None
     # _t0 = time.perf_counter()
     data = await b50._get_b50_lite(
-        qq=qq,
+        aid=aid,
         server=server,
         provider=None,
         current_version=None,
@@ -82,7 +82,7 @@ async def _refresh_metadata(
     if not shortids and not chartids:
         return
 
-    affected_qq: set[int] = set()
+    affected_aids: set[int] = set()
 
     # 1. 定数变更：重算对应谱面的单曲 dxrating_cache，并收集受影响玩家
     if chartids:
@@ -111,9 +111,7 @@ async def _refresh_metadata(
 
         for mca in mca_list:
             mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
-            # qq=
-            if mca.qq is not None:
-                affected_qq.add(mca.qq)
+            affected_aids.add(mca.aid)
 
         if mca_list:
             await session.flush()
@@ -121,28 +119,27 @@ async def _refresh_metadata(
     # 2. 版本变更：单曲定数未变，但可能影响 B15/B35 归属，仅收集受影响玩家
     if shortids:
         stmt_users = (
-            select(db.MaiChartAch.qq)
+            select(db.MaiChartAch.aid)
             .where(
                 db.MaiChartAch.server == server,
                 db.MaiChartAch.shortid.in_(list(shortids)),
-                db.MaiChartAch.qq.is_not(None),
             )
             .distinct()
         )
-        version_qq = (await session.execute(stmt_users)).scalars().all()
-        affected_qq.update(qq for qq in version_qq if qq is not None)
+        version_aids = (await session.execute(stmt_users)).scalars().all()
+        affected_aids.update(version_aids)
 
     # 3. 统一刷新所有受影响玩家的 B50 汇总缓存（已去重）
-    for qq in sorted(affected_qq):
+    for aid in sorted(affected_aids):
         await _refresh_single_user_dxrating_cache(
-            qq=qq,
+            aid=aid,
             server=server,
             session=session,
         )
 
 async def _refresh_user_charts_dxrating(
     *,
-    qq: int,
+    aid: int,
     server: Server,
     chartids: Collection[ChartID],
     session: AsyncSession,
@@ -169,7 +166,7 @@ async def _refresh_user_charts_dxrating(
             )
             .where(
                 db.MaiChartAch.server == server,
-                db.MaiChartAch.qq == qq,
+                db.MaiChartAch.aid == aid,
                 tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
             )
         )
@@ -189,7 +186,7 @@ async def _refresh_user_charts_dxrating(
 
     # _t0 = time.perf_counter()
     await _refresh_single_user_dxrating_cache(
-        qq=qq,
+        aid=aid,
         server=server,
         session=session,
     )

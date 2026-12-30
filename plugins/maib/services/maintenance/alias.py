@@ -13,7 +13,9 @@ class Alias(NamedTuple):
     name: str
 
 
-async def sync_aliases(aliases: set[Alias], *, create_qq: int) -> None:
+async def sync_aliases(aliases: set[Alias], *, provider: str) -> None:
+    if provider not in {"lxns", "yuzuchan"}:
+        raise ValueError("Unsupported alias source")
     if not aliases:
         return
     
@@ -46,7 +48,7 @@ async def sync_aliases(aliases: set[Alias], *, create_qq: int) -> None:
                     {
                         "shortid": alias.shortid,
                         "name": alias.name,
-                        "create_qq": create_qq,
+                        "provider": provider,
                         "create_at": create_at
                     }
                     for alias in schunk[j:j + INSERT_CHUNK_SIZE]
