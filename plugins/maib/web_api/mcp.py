@@ -11,7 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .. import services
-from .sql import ReadOnlySqlError, execute_readonly_sql
+from ..utils.models import MaiData
 
 
 class _BearerTokenMiddleware(BaseHTTPMiddleware):
@@ -33,7 +33,7 @@ class _BearerTokenMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def _serialize_song(song: services.MaiData) -> dict[str, Any]:
+def _serialize_song(song: MaiData) -> dict[str, Any]:
     return {
         "shortid": song.shortid,
         "title": song.title,
@@ -41,25 +41,25 @@ def _serialize_song(song: services.MaiData) -> dict[str, Any]:
         "bpm": song.bpm,
         "genre": song.genre,
         "cabinet": song.cabinet,
-        "version": song.version,
+        "version": song.version_jp,
         "version_cn": song.version_cn,
         "is_utage": song.is_utage,
         "utage_tag": song.utage_tag,
         "buddy": song.buddy,
-        "aliases": [alias.alias for alias in song.aliases],
+        "aliases": [alias.name for alias in song.aliases],
         "charts": [
             {
-                "id": chart.id,
+                "chart_id": chart.chartid._asdict(),
                 "difficulty": chart.difficulty,
-                "lv": chart.lv,
+                "lv_jp": chart.lv_jp,
                 "lv_cn": chart.lv_cn,
-                "lv_synh": chart.lv_synh,
-                "designer": chart.des,
+                "lv_fit": chart.lv_fit,
+                "designer": chart.designer,
                 "internal_notes": chart.inote,
                 "notes": chart.notes,
                 "dxscore_max": chart.dxscore_max,
             }
-            for chart in sorted(song.charts, key=lambda chart: chart.difficulty)
+            for chart in sorted(song.charts.values(), key=lambda chart: chart.difficulty)
         ],
     }
 
@@ -72,19 +72,19 @@ server = MCPServer(
 
 
 @server.tool(
-    description="按曲名或别名搜索 maimai DX 曲目。smart 会先精确匹配，再模糊匹配。",
+    description="按曲名或别名搜索 maimai DX 曲目。smart 会先精确匹配，再模糊匹配。谱面由 shortid 和 difficulty 标识。",
 )
 async def search_song(
     keyword: str,
     mode: Literal["smart", "title", "name", "blur"] = "smart",
 ) -> list[dict[str, Any]]:
-    songs = await services.get_mdt.title(keyword, way=mode)
+    songs = await services.catalog.search_maidata(keyword, mode=mode)
     return [_serialize_song(song) for song in songs]
 
 
-@server.tool(description="通过 maib shortid 获取一首 maimai DX 曲目的完整资料和所有谱面。")
+@server.tool(description="通过 maib shortid 获取一首 maimai DX 曲目的完整资料和所有谱面。谱面由 shortid 和 difficulty 标识。")
 async def get_song(shortid: int) -> dict[str, Any] | None:
-    song = await services.get_mdt.id(shortid)
+    song = await services.catalog.get_maidata(shortid)
     return _serialize_song(song) if song is not None else None
 
 
@@ -92,15 +92,14 @@ async def get_song(shortid: int) -> dict[str, Any] | None:
     description=(
         "执行一条只读 SELECT。仅可查询 MaiData 与 MaiChart（或实际表名 "
         "maib_maidatas、maib_maicharts），支持 CTE、子查询与集合运算，"
-        "但不支持任何写入、定义或事务控制语句。"
+        "但不支持任何写入、定义或事务控制语句。MaiChart 的主键为 (shortid, difficulty)。"
         "未显式指定 LIMIT 时自动追加 LIMIT 50；显式 LIMIT 最大为 200。"
     ),
 )
 async def query_maib_sql(sql: str) -> dict[str, Any]:
     try:
-        async with services.get_session() as session:
-            return await execute_readonly_sql(session, sql)
-    except ReadOnlySqlError as exc:
+        return await services.mcp_sql.sql_query(sql)
+    except services.mcp_sql.ReadOnlySqlError as exc:
         return {"error": "invalid_sql", "detail": str(exc)}
 
 

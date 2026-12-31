@@ -3,7 +3,7 @@ image_gen.components.base
 绘图组件基类
 """
 from dataclasses import dataclass
-from typing import Optional, Callable
+from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFont
 

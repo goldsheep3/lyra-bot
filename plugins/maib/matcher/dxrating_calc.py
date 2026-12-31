@@ -5,8 +5,6 @@ from nonebot import on_regex
 from nonebot.params import RegexDict
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Event
-from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
-from nonebot.adapters.telegram import Event as TGEvent
 
 from .. import services
 from ..utils import get_dxrating
@@ -31,7 +29,6 @@ async def ra_calc_handled(event: Event, matcher: Matcher, groups: dict[str, Opti
     elif raw_achievement.replace('.', '', 1).isdigit():
         # 可解析为浮点数
         achievement = float(raw_achievement)
-        # achievement = int(achievement * 10000)  -> 后续重构为 INT 1,010,000 存储格式
     else:
         # 按照别名解析
         achievement = AchievementMap.find_achievement(raw_achievement)
@@ -58,17 +55,16 @@ async def ra_calc_handled(event: Event, matcher: Matcher, groups: dict[str, Opti
         shortid = int(match.group("id"))
         difficulty = Difficulties.find_id(match.group("color")) or 5  # MASTER
 
-        mdt = await services.get_mdt.id(shortid)
-        if mdt is None:
+        maidata = await services.catalog.get_maidata(shortid)
+        if maidata is None:
             await matcher.finish(await reply("rc.maidata_invalid"))
             return
-        
-        # TODO 这里未来可以考虑获取一下用户的谱面成绩和对应版本地板，来确定能不能上分
-        chart = mdt.to_utils(achs_user_id=None).get_chart(difficulty)
+        chart = maidata.get_chart(difficulty)
         if chart is None:
             await matcher.finish(await reply("rc.maidata_invalid"))
             return
-        level = chart.lv
+        # TODO 未来考虑同时输出 cn 和 jp
+        level = chart.lv_jp
 
     else:
         # 解析失败
@@ -87,13 +83,13 @@ async def ra_calc_handled(event: Event, matcher: Matcher, groups: dict[str, Opti
             ("S+", 98.0),
             ("S", 97.0),
         ):
-            ra = get_dxrating(int(_achievement*10000), level, 0)
+            ra = get_dxrating(round(_achievement * 10000), level, 0)
             lines.append(await reply("rc.success.blur", level=level, rate=rate, ra=ra))
         lines.append(await reply("rc.excluding_ap_bouns"))
         await matcher.finish("\n".join(lines))
         return
     else:
-        ra = get_dxrating(int(achievement*10000), level, 0)
+        ra = get_dxrating(round(achievement * 10000), level, 0)
         lines = [
             await reply("rc.success.tip"),
             await reply("rc.success.common", level=level, achievement=f"{achievement:.4f}", ra=ra),

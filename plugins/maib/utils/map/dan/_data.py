@@ -1,5 +1,4 @@
 from ._rule import DanLevelID
-from ..version._data import VersionID
 from ...enums import Difficulty
 from ...type import ShortID
 
@@ -13,7 +12,7 @@ D = Difficulty
 
 
 # TODO 尚待获取
-raw_dans: dict[VersionID, DanVersionInfo] = {
+raw_dans: dict[int, DanVersionInfo] = {
     # cir+
     26: {
         # 真七段

@@ -8,10 +8,9 @@ from functools import lru_cache
 
 from ...utils import MaiData
 from ...utils.enums import UICode, Server
-from ...utils.map import DifficultyID
 from ..utils import MS, FontManager, FontCode
 from ..color import TRANSPARENT, GRAY
-from ..style import get_difficulty_style, DIFFICULTY_TYPE, get_rate_style
+from ..style import get_difficulty_style, DIFFICULTY_TYPE
 from .base import TextDrawStyle, Drawer
 from . import (
     DifficultyBadge, CabinetBadge, EvaluateBadge, AchievementBadge, CabinetBadge
@@ -66,7 +65,7 @@ class MiniBoxBadge:
     evaluate_height = linebar_y + linebar_height + 13
 
     @classmethod
-    def base(cls, maidata: MaiData, difficulty: DifficultyID,
+    def base(cls, maidata: MaiData, difficulty: int,
              ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         style = get_difficulty_style(difficulty, is_cn_all=ui_code.is_cn_all)
         
@@ -98,34 +97,27 @@ class MiniBoxBadge:
         )
 
     @classmethod
-    def box(cls, maidata: MaiData, difficulty: DifficultyID, server: Server,
+    def box(cls, maidata: MaiData, difficulty: int, server: Server,
             ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         chart = maidata.get_chart(difficulty) if maidata else None
         if not chart:
             return cls.empty(ms=ms)
         ach = chart.get_ach(server=server)
+        has_ach = ach is not None
 
         img = cls.base(maidata=maidata, difficulty=difficulty, ms=ms, ui_code=ui_code)
+        ms0_8 = MS(ms*0.8)
         
         # Achievement
-        achievement = int(ach.achievement*10000)
-        # rate_style = get_rate_style(achievement, buddy=False)
-        # drawer.text(
-        #     cls.cover_size + 1, cls.linebar_y + cls.linebar_height + 0.5,
-        #     text=rate_style.content.replace('0', 'O'), tds=AchievementBadge.tds(
-        #         rate_style, font=FontManager.font(FontCode.JBMono_ExtraBold, ms.x(8)), scale=0.7).new(anchor='la')
-        # )
+        achievement = ach.achievement if has_ach else None
         achievement_img = AchievementBadge.achievement(achievement, difficulty, buddy=maidata.buddy, 
-                                                       ms=MS(ms*0.8), ui_code=ui_code)
+                                                       ms=ms0_8, ui_code=ui_code)
         img.paste(achievement_img, ms.xy(cls.cover_size + 1, cls.linebar_y + cls.linebar_height + 1.5), achievement_img)
 
         # FC / FS
-        fc = EvaluateBadge.combo(ach.combo, mini=False, ms=MS(ms*0.8), ui_code=ui_code)
-        fs = EvaluateBadge.sync(ach.sync, mini=False, ms=MS(ms*0.8), ui_code=ui_code)
+        fc = EvaluateBadge.combo(ach.combo if has_ach else 0, mini=False, ms=ms0_8, ui_code=ui_code)
+        fs = EvaluateBadge.sync(ach.sync if has_ach else 0, mini=False, ms=ms0_8, ui_code=ui_code)
         img.paste(fc, ms.xy(cls.cover_size + 1, cls.evaluate_height), fc)
         img.paste(fs, ms.xy(cls.cover_size + 27, cls.evaluate_height), fs)
 
-        return Drawer.masked(
-            img,
-            radius=2.5, ms=ms
-        )
+        return Drawer.masked(img, radius=2.5, ms=ms)

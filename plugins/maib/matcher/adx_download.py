@@ -11,21 +11,18 @@ from nonebot.adapters import Bot, Event
 
 # -- platform adapter --
 from nonebot.adapters.onebot.v11 import (Bot as OneBotV11Bot,
-                                         Event as OneBotV11Event,
                                          MessageEvent as OneBotV11MessageEvent,
                                          GroupMessageEvent as OneBotV11GroupMessageEvent,
                                          PrivateMessageEvent as OneBotV11PrivateMessageEvent,
                                          GroupUploadNoticeEvent as OneBotV11GroupUploadNoticeEvent)
 from nonebot.adapters.onebot.v11.exception import NetworkError
 
-from nonebot.adapters.telegram import Bot as TGBot, Event as TGEvent
+from nonebot.adapters.telegram import Bot as TGBot
 from nonebot.adapters.telegram.event import MessageEvent as TGMessageEvent
-
-from nonebot_plugin_localstore import get_plugin_data_dir
 
 from . import rule_is_group, rule_is_self
 from .. import services
-from ..utils import file_api
+from ..utils import file_api, MaiData
 from . import Reply, reply
 
 
@@ -40,7 +37,8 @@ adx_download_en = on_regex(r"^download\s*(?:[iI][dD])?\s*(\d*)\s*(.*)$", priorit
 group_upload_notice = on_notice(priority=1, block=False, rule=(rule_is_group and rule_is_self and rule_is_group_upload_notice))
 
 
-GROUP_UPLOAD_NOTICE_TIMEOUT: float = 120.0
+GROUP_UPLOAD_CONFIRM_TIMEOUT: float = 120.0  # 上传 API 超时后，回查确认的最长等待时间
+GROUP_UPLOAD_POLL_INTERVAL: float = 5.0  # 回查轮询间隔
 _GROUP_UPLOAD_WAITERS: dict[tuple[int, str, int], list[asyncio.Future[dict[str, Any]]]] = {}
 FILE_EXPIRE_SECONDS = 72 * 3600  # 72 小时
 ADX_FOLDER_NAME = "maib-adx"
@@ -164,18 +162,27 @@ async def onebot_v11_group_upload(
         )
 
     except NetworkError as e:
-        logger.info(f"群文件上传 API 超时，等待 group_upload notice 确认结果")
-        try:
-            notice_file = await asyncio.wait_for(asyncio.shield(lock_future), timeout=GROUP_UPLOAD_NOTICE_TIMEOUT)
-            result = {"file_id": notice_file.get("id") or notice_file.get("file_id"), "file": notice_file}
-        except asyncio.TimeoutError:
-            # notice 未按时到达，回查群文件确认是否实际上传成功
-            logger.warning(f"等待群文件上传 notice 超时（{GROUP_UPLOAD_NOTICE_TIMEOUT}s），回查群文件确认结果")
+        # API 超时只说明响应没在客户端超时时间内回来，服务端可能仍在上传。
+        # 实测 NapCat 不会对自己上传的文件推送 group_upload notice，因此不再干等 notice，
+        # 改为短间隔轮询回查群文件（notice 若恰好到达则直接采用）。
+        logger.info(f"群文件上传 API 超时，开始轮询回查群文件确认结果（间隔 {GROUP_UPLOAD_POLL_INTERVAL}s，上限 {GROUP_UPLOAD_CONFIRM_TIMEOUT}s）")
+        deadline = time.monotonic() + GROUP_UPLOAD_CONFIRM_TIMEOUT
+        result = None
+        while True:
+            if lock_future.done():
+                notice_file = lock_future.result()
+                logger.info(f"群文件上传 notice 已到达: {file_name}")
+                result = {"file_id": notice_file.get("id") or notice_file.get("file_id"), "file": notice_file}
+                break
             confirmed = await _confirm_group_file_uploaded(bot, qq_group, file_name, file_size, folder)
-            if confirmed is None:
+            if confirmed is not None:
+                logger.info(f"回查确认文件已上传: {file_name} file_id={confirmed.get('file_id')}")
+                result = {"file_id": confirmed.get("file_id"), "file": confirmed}
+                break
+            if time.monotonic() >= deadline:
+                logger.error(f"回查超时（{GROUP_UPLOAD_CONFIRM_TIMEOUT}s）仍未确认上传: {file_name}")
                 return e
-            logger.info(f"回查确认文件已上传: {file_name} file_id={confirmed.get('file_id')}")
-            result = {"file_id": confirmed.get("file_id"), "file": confirmed}
+            await asyncio.sleep(GROUP_UPLOAD_POLL_INTERVAL)
 
     except Exception as e:
         return e
@@ -221,9 +228,10 @@ async def telegram_upload(
 
     # 回写缓存
     file_id = None
-    if tg_msg_obj.document and file_name.endswith(".adx"):
+    if tg_msg_obj.document:
         file_id = tg_msg_obj.document.file_id
-        await services.upd_mdt_tg_fileid(shortid, file_id)
+        endname = "adx" if file_name.endswith(".adx") else "zip"
+        await services.archive.update_telegram_file_id(shortid, file_id, endname=endname)
     return None
 
 @adx_download.handle()
@@ -238,9 +246,9 @@ async def adx_download_handled(
 
     raw_short_id, archive_type = groups
     archive_type = archive_type.strip().lower()
-    target_short_id: Optional[int] = int(raw_short_id) if raw_short_id.isdigit() else None
+    target_shortid: Optional[int] = int(raw_short_id) if raw_short_id.isdigit() else None
 
-    if target_short_id is None:
+    if target_shortid is None:
         # 未显式指定 ID，尝试从回复消息中提取
         replied_text = None
         if isinstance(event, OneBotV11MessageEvent):
@@ -252,34 +260,37 @@ async def adx_download_handled(
 
         if replied_text:
             if match := re.search(r"(\d+)", replied_text):
-                target_short_id = int(match.group(1))
+                target_shortid = int(match.group(1))
 
-    if target_short_id is None:
+    if target_shortid is None:
         # 仍然未找到 ID，视为误触
         # **大家当做无事发生**
         return
 
-    if not (0 < target_short_id < 999999):
+    if not (0 < target_shortid < 999999):
         # ID 不合法
         await matcher.finish(await reply("ad.bad_id"))
         return
 
-    # 获取 MaiData
-    mdt: Optional[services.MaiData] = await services.get_mdt.id(target_short_id)
-    if not mdt:
-        await matcher.finish(await reply("ad.no_maidata", short_id=target_short_id))
-        return
-    chart_file_path = get_plugin_data_dir() / mdt.zip_path
-    if not chart_file_path.exists():
-        await matcher.finish(await reply("ad.no_chart_file", short_id=target_short_id))
+    maidata: Optional[MaiData] = await services.catalog.get_maidata(target_shortid)
+    if maidata is None:
+        await matcher.finish(await reply("ad.no_maidata", shortid=target_shortid))
         return
 
-    # 开始着手上传
-    await matcher.send(await reply("ad.prepare", target_short_id=target_short_id))
-    
+    chart_file_path = maidata.get_zip_path()
+    if chart_file_path is None or not chart_file_path.exists():
+        await matcher.finish(await reply("ad.no_chart_file", short_id=target_shortid))
+        return
+
     file_ext = "zip" if "zip" in archive_type else "adx"
-    file_name = f"{target_short_id}.{file_ext}"
-    title = mdt.title
+    file_name = f"{target_shortid}.{file_ext}"
+    title = maidata.title
+    size = chart_file_path.stat().st_size
+    size_mb = round(chart_file_path.stat().st_size / (1024 * 1024), 2)
+
+    # 开始着手上传
+    await matcher.send(await reply("ad.prepare",
+                                   shortid=target_shortid, size=f"{size_mb}MB"))
 
     if isinstance(event, OneBotV11MessageEvent) and isinstance(bot, OneBotV11Bot):
         # OneBotV11
@@ -291,7 +302,7 @@ async def adx_download_handled(
                 qq_group=event.group_id,
                 file_name=file_name,
                 file_path=chart_file_path,
-                file_size=chart_file_path.stat().st_size,
+                file_size=size,
                 folder=folder,
             )
             if e is not None:
@@ -323,16 +334,15 @@ async def adx_download_handled(
         session_id = event.get_session_id()
         chat_id = int(session_id.split("_")[-1])
 
-        if mdt.tg_file_id_cache and file_ext == "adx":
-            # tg 缓存只考虑 .adx 文件，zip 不常用因此不缓存
-            # 未来可能考虑数据库增加adx和zip的双重缓存
+        document = maidata.get_telegram_cache(file_ext)
+        if document:
             try:
                 # 缓存命中，尝试直接发送文件
                 await bot.send_document(
                     chat_id=chat_id,
-                    document=mdt.tg_file_id_cache
+                    document=document
                 )
-                logger.info(f"Telegram file_id 缓存命中，已触发秒传: {mdt.tg_file_id_cache}")
+                logger.info(f"Telegram file_id 缓存命中，已触发秒传: {document}")
                 await matcher.finish(await reply("ad.success.tg", song_name=title))
                 return
             except Exception as e:
@@ -343,7 +353,7 @@ async def adx_download_handled(
         e = await telegram_upload(
             bot=bot,
             chat_id=chat_id,
-            shortid=target_short_id,
+            shortid=target_shortid,
             file_name=file_name,
             file_path=chart_file_path
         )

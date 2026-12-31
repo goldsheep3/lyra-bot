@@ -6,7 +6,6 @@ from PIL import Image
 from functools import lru_cache
 
 from ..utils import MS, FontCode, FontManager
-from ...utils.enums import UICode
 from ..color import THEME_CYAN, THEME_DARK
 from ...utils import get_git_head_hash
 from .base import TextDrawStyle, Drawer

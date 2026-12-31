@@ -2,13 +2,13 @@
 image_gen.components.chart_box
 谱面及成绩盒子组件
 """
-from typing import Literal, Optional, cast
+from typing import Literal, Optional
 from PIL import Image
 from functools import lru_cache
 
 from ...utils import MaiChart
 from ...utils.enums import UICode, Server
-from ...utils.map import DifficultyID, AchievementMap
+from ...utils.map import AchievementMap
 from ...utils.type import Achievement
 from ..utils import MS, FontCode, FontManager
 from ..color import TRANSPARENT, HALF_TRANSPARENT, BLACK, WHITE
@@ -72,7 +72,7 @@ class ChartBoxBadge:
         i = 0
         
         # 位置1 拟合定数
-        if chart.lv_synh is None:
+        if chart.lv_fit is None:
             if chart.lv_cn is None:
                 # 没有拟合数据，且国服没上线，无法统计，不显示拟合定数
                 content = ''
@@ -81,22 +81,22 @@ class ChartBoxBadge:
                 content = "Unknown"
         else:
             # 存在拟合数据，显示拟合数据
-            delta_lv = chart.lv_synh - level
+            delta_lv = chart.lv_fit - level
             if abs(delta_lv) < 0.1:
                 delta_level = "≈"
             else:
                 delta_level = "↑" if delta_lv > 0 else "↓"
-            content = f"{round(chart.lv_synh, 4):<8} {delta_level}"
+            content = f"{round(chart.lv_fit, 4):<8} {delta_level}"
 
         content = content.rjust(14)
         if content.strip():
             # 非空文本，进行绘制
             drawer.capsule(0, 0, w, h, fill=style.title_bg)
             drawer.text(w/2, h/2, content, tds=TextDrawStyle(
-                fill=style.text, anchor='mm', font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.1))
+                fill=WHITE, anchor='mm', font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.1))
             ))
             drawer.text(w/24, h/2, "拟合:", tds=TextDrawStyle(
-                fill=difficulty_style.text, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2))
+                fill=WHITE, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2))
             ))
             i += 1
 
@@ -163,15 +163,10 @@ class ChartBoxBadge:
              *, ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         ow = cls.ow
         difficulty_style = get_difficulty_style(chart.difficulty, ui_code.is_cn_all)
-        ach_server = server
-        if server == Server.CN and chart.lv_cn is not None:
-            level = chart.lv_cn
-        else:
-            ach_server = Server.JP
-            level = chart.lv
-        
+        level = chart.lv_cn if server == Server.CN and chart.lv_cn is not None else chart.lv_jp
+
         img = cls._base(difficulty=chart.difficulty, cabinet=cabinet,
-                        is_cn=ach_server == Server.CN, is_cn_all=ui_code.is_cn_all, ms=ms).copy()
+                        is_cn=server == Server.CN, is_cn_all=ui_code.is_cn_all, ms=ms).copy()
         drawer = Drawer(img, ms=ms)
         
         diff_x = DifficultyBadge.difficulty(difficulty=chart.difficulty, ms=ms, is_cn_all=ui_code.is_cn_all).size[0]
@@ -181,31 +176,35 @@ class ChartBoxBadge:
         )
         img.paste(level_img, (ms.x(ow+4) + diff_x, round(ms.x(ow+4.5) - level_img.size[1] / 2)), level_img)
         # 达成率
-        ach = chart.get_ach(server=ach_server)
-        ach_value = round(ach.achievement * 10000)
-        ach_img = AchievementBadge.achievement(ach_value, chart.difficulty, buddy=utage == 'buddy', ms=ms, ui_code=ui_code)
+        ach = chart.get_ach(server=server)
+        has_ach = ach is not None
+        ach_img = AchievementBadge.achievement(
+            ach.achievement if has_ach else None, chart.difficulty, buddy=utage == 'buddy', ms=ms, ui_code=ui_code
+        )
         img.alpha_composite(ach_img, ms.xy(ow+2, ow+9))
         # DX分数
-        dxs_img = DXScoreBadge.dxscore_badge(*ach.dxscore_tuple[:2], lite=True, ms=ms, ui_code=ui_code)
+        dxs_img = DXScoreBadge.dxscore_badge(
+            ach.dxscore if has_ach else None, chart.dxscore_max, lite=True, ms=ms, ui_code=ui_code
+        )
         img.alpha_composite(dxs_img, ms.xy(ow+63, ow+20))
         # 连击
-        combo_img = EvaluateBadge.combo(ach.combo, mini=False, ms=ms, ui_code=ui_code)
+        combo_img = EvaluateBadge.combo(ach.combo if has_ach else 0, mini=False, ms=ms, ui_code=ui_code)
         combo_height_px = combo_img.size[1]
         img.paste(combo_img, ms.xy(ow+63, ow+9), combo_img)
         # 同步
-        sync_img = EvaluateBadge.sync(ach.sync, mini=False, ms=ms, ui_code=ui_code)
+        sync_img = EvaluateBadge.sync(ach.sync if has_ach else 0, mini=False, ms=ms, ui_code=ui_code)
         sync_height_px = sync_img.size[1]
         sync_y_px = round((ms.x(20-9)-combo_height_px-sync_height_px)/2+ms.x(9)+combo_height_px+ms.x(ow))
         img.paste(sync_img, (ms.x(ow+63), sync_y_px), sync_img)
         # 谱师
-        designer_text = chart.des or "--"
+        designer_text = chart.designer or "--"
         content = get_note_designer_text(is_cn_all=ui_code.is_cn_all) + designer_text
         drawer.text(3.1, 26.5, content, tds=TextDrawStyle(
             fill=difficulty_style.level_text, anchor='lm', font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(2.4)),
             shadow=difficulty_style.title_bg, shadow_width=0.2,
         ))
         # 拟合定数 / 可获得的 DXRating
-        capsule_img = cls._capsule(chart, level, floor_rating, difficulty_style, server=ach_server, ms=ms)
+        capsule_img = cls._capsule(chart, level, floor_rating, difficulty_style, server=server, ms=ms)
         img.alpha_composite(capsule_img, ms.xy(ow+97, ow+9))
         capsule_img.close()
 

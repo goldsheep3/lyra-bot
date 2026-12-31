@@ -7,22 +7,21 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from ...utils.models import MaiData, MaiUser, MaiChart, MaiChartAch
+from ...utils.models import MaiData, MaiUser, MaiChart
 from ...utils.enums import UICode, Server
-from ...utils.map import Versions, DifficultyID, VersionID
+from ...utils.map import Versions
 from ...utils import get_level_plus_line
-from ..color import TRANSPARENT, WHITE, BLACK, THEME_CYAN, GRAY, HALF_TRANSPARENT
+from ..color import TRANSPARENT, WHITE, GRAY
 from ..utils import MS, FontCode, FontManager, ImageManager
-from ..tools import FullWidthConverter
+from ..tools import FullWidthConverter, image_grid_board
 from ..style import get_genre_style
 from .base import TextDrawStyle, Drawer
 from . import CopyrightBadge, ChartBoxBadge
-from ..tools import image_grid_board
 
 
 @dataclass
 class _Alias:
-    alias: str
+    name: str
     width: float
     line: int = 0
     x: float = 0
@@ -40,7 +39,7 @@ class MaiChartInfoBoard:
         size = 4
         font = FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(size))
     
-        alias_list = [_Alias(alias=alias, width=ms.rev(round(font.getlength(alias)))) for alias in aliases]
+        alias_list = [_Alias(name=alias, width=ms.rev(round(font.getlength(alias)))) for alias in aliases]
         line: int = 0
         x: float = width  # 保证第一个别名换行
         space_width = 2.5
@@ -57,7 +56,7 @@ class MaiChartInfoBoard:
         drawer = Drawer(img, ms=ms)
         drawer.text(0, 0, text="这首歌的别名包括：", tds=TextDrawStyle(fill=WHITE, anchor="la", font=font))
         for alias in alias_list:
-            alias_text = alias.alias
+            alias_text = alias.name
             if alias_text == light_alias:
                 drawer.text(x=alias.x, y=alias.line * size * 1.5, text=alias_text,
                             tds=TextDrawStyle(fill="#FFFF00", anchor="la", font=font))
@@ -83,7 +82,7 @@ class MaiChartInfoBoard:
         cap_width = half_size - margin
         cap_height = image_size*3.4/54 * 1.1
         alias_top = 36
-        alias_img = cls._alias_badge(aliases=[alias.alias for alias in maidata.aliases], light_alias=light_alias,
+        alias_img = cls._alias_badge(aliases=[alias.name for alias in maidata.aliases], light_alias=light_alias,
                                      ms=ms, width=width - image_size - image_outline_width * 2 - margin)
         
         height = max(
@@ -138,7 +137,7 @@ class MaiChartInfoBoard:
                 fill=genre_style.fill, anchor='ma', font=FontManager.font(FontCode.NotoSansSC_Bold, size=ms.x(4)),
                 shadow=genre_style.shadow, shadow_width=1.2
             ))
-        drawer.text(dx, 27, text=f"谱面来源 / Chart:  {maidata.converter}", tds=TextDrawStyle(
+        drawer.text(dx, 27, text=f"谱面来源 / Chart:  {maidata.provider}", tds=TextDrawStyle(
             fill=WHITE, anchor='la', font=FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(4))
         ))
         
@@ -162,7 +161,7 @@ class MaiChartInfoBoard:
     _charts_font_size = 3.5
 
     @classmethod
-    def _charts(cls, charts: list[MaiChart], server: Server, version: Optional[VersionID], cabinet: Literal['SD', 'DX'],
+    def _charts(cls, charts: list[MaiChart], server: Server, version: Optional[int], cabinet: Literal['SD', 'DX'],
                 maiuser: Optional[MaiUser] = None, is_b15: bool = False, ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         width = cls.width / 2
         margin = cls._charts_margin
@@ -170,16 +169,16 @@ class MaiChartInfoBoard:
         # 谱面列表
         if version is None:
             # 未上线谱面，绘制一个 UNKNOWN 谱面
-            charts = [MaiChart(shortid=0, difficulty=0, lv=0, lv_cn=0)]
+            charts = [MaiChart(shortid=0, difficulty=0, lv_jp=0, lv_cn=0)]
 
         if maiuser:
             dxrating_data = maiuser.get_dxrating_data(server)
-            floor_rating = dxrating_data.b15.min if is_b15 else dxrating_data.b35.min
+            floor_rating = dxrating_data["b15" if is_b15 else "b35"]["min"]
         else:
             floor_rating = None
         def generate():
             for chart in charts:
-                plus = chart.lv * 10 % 10 >= get_level_plus_line(version=version) if version else False
+                plus = chart.lv_jp * 10 % 10 >= get_level_plus_line(version=version) if version else False
                 yield ChartBoxBadge.box(
                     chart=chart, cabinet=cabinet, server=server, plus=plus, floor_rating=floor_rating,
                     ms=ms, ui_code=ui_code
@@ -213,16 +212,14 @@ class MaiChartInfoBoard:
             drawer.text(x_margin*2+font_h, font_h*1.2, text=FullWidthConverter.convert(maiuser.get_username()),
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=text_font()))
             user_name_width = ms.rev(round(text_font().getlength(FullWidthConverter.convert(maiuser.get_username()))))
-            drawer.text(x_margin*2 + font_h + user_name_width + 2, font_h*2.2, text=f"({maiuser.get_dxrating_data(server).total})",
+            total_rating = maiuser.get_dxrating_data(server)["total"]
+            drawer.text(x_margin*2 + font_h + user_name_width + 2, font_h*2.2, text=f"({total_rating})",
                         tds=TextDrawStyle(fill=WHITE, anchor='ls', font=number_font(0.9)))
             
             drawer.text(x_margin*2 + font_h, font_h*2.4, text=f"Update: {maiuser.get_formated_time(server)}",
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
-            drawer.text(x_margin*2 + font_h, font_h*3.4, text=f"Provider: {'otogame' if server == Server.JP else 'diving-fish'}",
+            drawer.text(x_margin*2 + font_h, font_h*3.4, text=f"Provider: {maiuser.get_default_provider(server)}",
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
-        # drawer.text(0, 0, text=content, tds=TextDrawStyle(
-        #     fill=WHITE, anchor='la', font=FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(font_size))
-        # ))
         
         # 版本
         drawer.text(version_x-x_margin, 0, text="版本 / Version", tds=TextDrawStyle(fill=WHITE, anchor='la', font=text_font(0.9)))
@@ -253,7 +250,7 @@ class MaiChartInfoBoard:
         
         metadata_img = cls._metadata(maidata=maidata, ms=ms, light_alias=light_alias)
         chart_jp_img = cls._charts(
-            charts=list(maidata.charts.values()), server=Server.JP, version=maidata.version, cabinet=maidata.cabinet,
+            charts=list(maidata.charts.values()), server=Server.JP, version=maidata.version_jp, cabinet=maidata.cabinet,
             maiuser=maiuser, ms=ms)
         chart_cn_img = cls._charts(
             charts=list(maidata.charts.values()), server=Server.CN, version=maidata.version_cn, cabinet=maidata.cabinet,

@@ -11,13 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from nonebot import get_app, logger
 
-from . import config, services
+from .. import config, services
 
 try:
     from .mcp import create_mcp_app
 except ImportError:  # 未安装 mcp 依赖时不影响 maib 其余 Web API
     create_mcp_app = None  # type: ignore[assignment]
-from .utils.sync import build_lyra_records_v3, parse_lyra_maisync_data
+from ..utils.sync import parse_maisync
 
 
 router = APIRouter(tags=["maib-sync"])
@@ -71,7 +71,7 @@ def _extract_bearer_token(authorization: Optional[str]) -> str:
 
 
 def _raise_pair_error(exc: Exception) -> None:
-    if isinstance(exc, services.PairingCodeError):
+    if isinstance(exc, services.websync.PairingCodeError):
         detail = str(exc) if str(exc) else (exc.args[0] if exc.args else "pairing_code_error")
         if detail in {"invalid_code", "expired_code", "used_code", "revoked_code", "empty_code"}:
             raise HTTPException(status_code=401, detail=detail)
@@ -79,30 +79,17 @@ def _raise_pair_error(exc: Exception) -> None:
     raise HTTPException(status_code=400, detail="pairing_failed")
 
 
-async def _process_uploaded_payload(user_id: int, payload: str) -> None:
+async def _process_uploaded_payload(aid: int, payload: str) -> None:
     """在响应已返回后解析上传数据、写入记录并刷新派生成绩。"""
     try:
-        file_data, file_version = parse_lyra_maisync_data(payload.encode("utf-8"))
-        if not isinstance(file_data, list) or len(file_data) == 0:
-            raise ValueError("empty_payload")
-        if not file_version.startswith("v0.3."):
-            raise ValueError(f"unsupported_version:{file_version}")
+        parsed = parse_maisync(payload.encode("utf-8"))
+        if parsed is None or parsed.kind != "v3":
+            raise ValueError("invalid_v3_payload")
 
-        parsed_result = build_lyra_records_v3(file_data, user_id=user_id)
-        record_keys, unmatched_items = await services.add_record_batch(user_id, parsed_result.records)
-        ach_list = await services.get_record_achs(user_id, list(record_keys))
-        if ach_list:
-            await services.upd_ach_batch(user_id, ach_list)
-        logger.info(
-            "maib 在线同步后台处理完成: user_id=%s, received=%s, parsed=%s, affected=%s, unmatched=%s",
-            user_id,
-            len(file_data),
-            len(parsed_result.records),
-            len(record_keys),
-            len(unmatched_items),
-        )
+        report = await services.achievement.ingest_records(parsed.data, aid=aid)
+        logger.info("maib 在线同步后台处理完成: %s", report)
     except Exception:
-        logger.exception("maib 在线同步后台处理失败: user_id=%s", user_id)
+        logger.exception("maib 在线同步后台处理失败: aid=%s", aid)
 
 
 @router.post("/api/pair")
@@ -114,8 +101,8 @@ async def pair_device(payload: PairRequest, request: Request) -> dict[str, str]:
         raise HTTPException(status_code=429, detail="too_many_requests")
 
     try:
-        _user_id, access_token = await services.exchange_pairing_code(
-            payload.code,
+        _, access_token = await services.websync.exchange_pairing_code(
+            code=payload.code,
             device_id=payload.device_id,
             device_name=payload.device_name,
         )
@@ -137,11 +124,11 @@ async def upload_records(
 ) -> dict[str, object]:
     access_token = _extract_bearer_token(authorization)
     try:
-        user_id = await services.authenticate_access_token(access_token)
-    except services.AccessTokenError as exc:
+        aid = await services.websync.authenticate_access_token(access_token)
+    except services.websync.AccessTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc) or "invalid_token") from exc
 
-    background_tasks.add_task(_process_uploaded_payload, user_id, payload.payload)
+    background_tasks.add_task(_process_uploaded_payload, aid, payload.payload)
 
     return {
         "ok": True,

@@ -11,6 +11,8 @@ __all__ = [
     "UICode",
     
     "Difficulty",
+    
+    "B50SpecialTag",
 ]
 
 
@@ -27,7 +29,7 @@ class Server(StrEnum):
     @property
     def version_field(self) -> str:
         field_map = {
-            Server.JP: "version",
+            Server.JP: "version_jp",
             Server.CN: "version_cn",
         }
         return field_map[self]
@@ -38,8 +40,11 @@ class ServerScope(StrEnum):
     CN = "CN"
     ALL = "ALL"
 
+    def in_server(self) -> bool:
+        return self is not ServerScope.ALL
+
     def to_server(self) -> Server:
-        if self is ServerScope.ALL:
+        if not self.in_server():
             raise ValueError("ALL cannot convert to Server")
         return Server(self.value)
 
@@ -59,21 +64,22 @@ class ServerScope(StrEnum):
 class SLevelSource(StrEnum):
     JP = "JP"
     CN = "CN"
-    SYNH = "SYNH"
+    FIT = "FIT"
 
     @property
     def lv_field(self) -> str:
         field_map = {
-            SLevelSource.JP: "lv",
+            SLevelSource.JP: "lv_jp",
             SLevelSource.CN: "lv_cn",
-            SLevelSource.SYNH: "lv_synh",
+            SLevelSource.FIT: "lv_fit",
         }
         return field_map[self]
 
+    def in_server(self) -> bool:
+        return self is not SLevelSource.FIT
+
     def to_server(self) -> Server | None:
-        if self is SLevelSource.SYNH:
-            return None
-        return Server(self.value)
+        return Server(self.value) if self.in_server() else None
 
     @classmethod
     def parse(cls, value: str | SLevelSource | Server) -> SLevelSource:
@@ -84,8 +90,7 @@ class SLevelSource(StrEnum):
         return cls(str(value).strip().upper())
 
     @classmethod
-    def server(cls, server: Server) -> SLevelSource:
-        # from server
+    def from_server(cls, server: Server) -> SLevelSource:
         return cls(server.value)
 
 
@@ -139,3 +144,9 @@ class Difficulty(IntEnum):
     MASTER = 5
     REMASTER = 6
     UTAGE = 7
+
+class B50SpecialTag(StrEnum):
+    STANDARD = ""  # b50: 一些真实但无趣的官方分数计算方式
+    # FIT = "fit"  # 拟合b50: 使用 level_fit 计算的 b50
+    # AP50 = "ap50"  # AP50: 选取对应版本范围内 AP/AP+ 进行计算的 b50
+    # ...敬请期待

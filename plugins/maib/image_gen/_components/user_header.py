@@ -51,9 +51,28 @@ class UserHeaderBadge:
         return img
     
     @classmethod
+    def filter(cls, value: str, ms: MS = MS(), *, label: str = "LEVEL") -> Image.Image:
+        """绘制等级筛选框。"""
+        size = ms.xy(cls.dxrating_width, cls.dxrating_height)
+        frame = ImageManager.background("filter.png", size=size)
+        img = frame.copy() if frame is not None else Image.new("RGBA", size, TRANSPARENT)
+        drawer = Drawer(img, ms=ms)
+        if frame is None:
+            drawer.rounded_rect(0, 0, cls.dxrating_width, cls.dxrating_height, fill=WHITE, radius=3)
+        drawer.text(18, 7.5, text=label, tds=TextDrawStyle(
+            fill="#49331B", anchor="mm", font=FontManager.font(FontCode.MiSans_Heavy, size=ms.x(6.5)),
+        ))
+        drawer.text(49.5, 7.5, text=value, tds=TextDrawStyle(
+            fill="#FCC916", anchor="mm", font=FontManager.font(FontCode.MiSans_Demibold, size=ms.x(8.5)),
+            stroke="#333333", stroke_width=0.5,
+        ))
+        return img
+
+    @classmethod
     def board(cls, dxrating: Optional[int], username: str, avatar: Optional[Union[bytes, Image.Image]] = None,
               display_content: str = "Update: [JP] Unknown Update Time",
-              dxra_cirp_frame: bool = True, dan: Optional[int] = None, ms: MS = MS()) -> Image.Image:
+              dxra_cirp_frame: bool = True, dan: Optional[int] = None, ms: MS = MS(),
+              *, level_filter: str | None = None) -> Image.Image:
         """生成用户信息看板"""
         width, height = 310, 50
         img = Image.new("RGBA", ms.xy(width, height), TRANSPARENT)
@@ -112,6 +131,11 @@ class UserHeaderBadge:
                 drawer.text(110 - 6 * i, 10, text=digit, tds=TextDrawStyle(
                     fill="#FCC916", anchor="mm", font=dxrating_font, stroke="#333333", stroke_width=0.5
                 ))
+
+        if level_filter:
+            label = "CONST" if "." in level_filter else "LEVEL"
+            with cls.filter(level_filter, ms=ms, label=label) as badge:
+                img.alpha_composite(badge, ms.xy(128, 2.5))
 
         # Username
         username_size = (115, 17)

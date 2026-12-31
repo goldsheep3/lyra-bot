@@ -1,8 +1,7 @@
-from ._data import VersionID
 from ...enums import Server
 
 
-def mapping_jp_to_cn(version_id: VersionID) -> VersionID:
+def mapping_jp_to_cn(version_id: int) -> int:
     """将 JP 版本号映射为 CN 版本号"""
     
     if version_id >= 2000:
@@ -30,19 +29,24 @@ def mapping_jp_to_cn(version_id: VersionID) -> VersionID:
         return (version_id - 13) // 2 + 2021
 
 
-def b50_cut_version(version_id: VersionID) -> VersionID:
+def b50_cut_version(version_id: int) -> int:
     """获取 B50 分段所需的 cut_version"""
+    # 日服 PRiSM PLUS 开始 b15 追加两个版本
+    # 国服 DX2027 跟进了修改，但不确定 DX2028 是否跟进
+    
     if version_id < 24:
         return version_id
     elif 2000 > version_id >= 24:
         return version_id - 1
-    else:  # version_id >= 2000:
+    elif 2027 > version_id >= 2000:
         return version_id
+    else:  # version_id >= 2027:
+        return version_id - 1
 
 
-def get_server(version_id: VersionID) -> Server:
+def get_server(version_id: int) -> Server:
     return Server.CN if version_id >= 2000 else Server.JP
 
-def is_finale_frame(version_id: VersionID) -> bool:
+def is_finale_frame(version_id: int) -> bool:
     """判断是否为旧框版本"""
     return version_id <= 12

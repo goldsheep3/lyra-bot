@@ -1,119 +1,62 @@
-"""services/user.py 用户相关 CRUD 操作"""
-from typing import Optional
+from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from nonebot_plugin_datastore import create_session as get_session
 
-from . import execute_func
-from .models import MaiUser
-
-
-__all__ = [
-    # 通过 user_id 获取用户对象
-    "get_mu",
-    "check_mu",
-    # 通过 user_id 设置 username
-    "set_mu_username",
-    
-    # 通过 telegram_id 获取用户对象
-    "get_mu_from_tgid",
-    # 通过 user_id 设置 telegram_id
-    "set_mu_tgid",
-    "del_mu_tgid",
-]
+from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
+from ..utils.enums import Server
+from ..utils.models import MaiUser
+from ._b50_cache import _lock_b50_cache_user, refresh_locked_cache
+from ._provider import default_provider_expr, provider_column, validate_provider
+from . import _models as db
+from ._user import _get_or_create
 
 
-async def get_mu(user_id: int,
-                 *, session: Optional[AsyncSession] = None) -> Optional[MaiUser]:
-    """通过 `user_id` 获取 `MaiUser`（唯一）"""
-    async def _get_user_by_id(session: AsyncSession):
-        statement = (
-            select(MaiUser)
-            .where(MaiUser.user_id == user_id)
-        )
-        result = await session.execute(statement)
-        return result.scalar_one_or_none()
-    
-    return await execute_func.select(_get_user_by_id, session=session)
+async def get_or_create(*, aid: int) -> MaiUser:
+    async with get_session() as session, session.begin():
+        user = await _get_or_create(aid=aid, session=session)
+        return user.to_utils()
 
 
-async def check_mu(user_id: int,
-                   *, session: Optional[AsyncSession] = None) -> MaiUser:
-    """通过 `user_id` 获取用户数据，支持不存在自动创建"""
-    async def _check_user_by_id(session: AsyncSession):
-        user = await get_mu(user_id, session=session)
-        if user:
-            return user
-
-        new_user = MaiUser(user_id=user_id)
-        session.add(new_user)
-        return new_user
-    
-    return await execute_func.action(_check_user_by_id, session=session, refresh=True)
+async def get_default_provider(*, aid: int, server: Server) -> str:
+    async with get_session() as session:
+        provider = await session.scalar(select(default_provider_expr(aid, server)))
+        assert provider is not None
+        return provider
 
 
-async def set_mu_username(user_id: int, new_username: str,
-                          *, session: Optional[AsyncSession] = None) -> None:
-    """通过 `user_id` 设置 `MaiUser` 的 `username`"""
-    async def _set_username(session: AsyncSession):
-        statement = (
-            select(MaiUser)
-            .where(MaiUser.user_id == user_id)
-        )
-        result = await session.execute(statement)
-        user = result.scalar_one_or_none()
-        
-        if user:
-            user.username = new_username
-
-    await execute_func.action(_set_username, session=session)
+async def list_providers(*, aid: int) -> dict[Server, list[str]]:
+    """每服可切换至初始来源或本人已有成绩的来源。"""
+    choices = {server: {source} for server, source in DEFAULT_PROVIDER.items()}
+    ach = db.MaiChartAch
+    async with get_session() as session:
+        stmt = select(ach.server, ach.provider).where(ach.aid == aid).distinct()
+        for server, source in await session.execute(stmt):
+            if source and source == source.strip():
+                choices[Server(server)].add(source)
+    return {server: sorted(sources) for server, sources in choices.items()}
 
 
-# --- telegram id 相关 ---
-
-async def get_mu_from_tgid(telegram_id: int,
-                           *, session: Optional[AsyncSession] = None) -> Optional[MaiUser]:
-    """通过 `telegram_id` 获取 `MaiUser`（唯一）"""
-    async def _get_user_by_telegram_id(session: AsyncSession):
-        statement = (
-            select(MaiUser)
-            .where(MaiUser.user_telegram_id == telegram_id)
-        )
-        result = await session.execute(statement)
-        return result.scalar_one_or_none()
-
-    return await execute_func.select(_get_user_by_telegram_id, session=session)
-
-
-async def set_mu_tgid(user_id: int, telegram_id: int,
-                      *, session: Optional[AsyncSession] = None) -> None:
-    """通过 `user_id` 设置 `MaiUser` 的 `telegram_id`"""
-    async def _set_telegram_id(session: AsyncSession):
-        statement = (
-            select(MaiUser)
-            .where(MaiUser.user_id == user_id)
-        )
-        result = await session.execute(statement)
-        user = result.scalar_one_or_none()
-        
-        if user:
-            user.user_telegram_id = telegram_id
-    
-    await execute_func.action(_set_telegram_id, session=session)
+async def set_default_provider(*, aid: int, server: Server, provider: str) -> MaiUser:
+    """仅切换指定服的查询来源，在同一事务内重建该服汇总。"""
+    if type(aid) is not int or aid <= 0:
+        raise ValueError("Invalid AID")
+    validate_provider(provider)
+    key = provider_column(server).key
+    async with get_session() as session, session.begin():
+        user = await _lock_b50_cache_user(aid=aid, server=server, session=session, create_if_empty=True)
+        assert user is not None
+        if getattr(user, key) != provider:
+            setattr(user, key, provider)
+            await refresh_locked_cache(user, server, session)
+        return user.to_utils()
 
 
-async def del_mu_tgid(user_id: int,
-                      *, session: Optional[AsyncSession] = None) -> None:
-    """通过 `user_id` 移除 `MaiUser` 的 `telegram_id`"""
-    async def _remove_telegram_id(session: AsyncSession):
-        statement = (
-            select(MaiUser)
-            .where(MaiUser.user_id == user_id)
-        )
-        result = await session.execute(statement)
-        user = result.scalar_one_or_none()
-        
-        if user:
-            user.user_telegram_id = None
-    
-    await execute_func.action(_remove_telegram_id, session=session)
+async def get_diving_fish_check_at(*, aid: int) -> datetime:
+    async with get_session() as session:
+        checked_at = await session.scalar(select(db.MaiUser.diving_check_at).where(db.MaiUser.aid == aid))
+    if checked_at is None:
+        return DEFAULT_DATETIME
+    return (
+        checked_at.astimezone(timezone.utc) if checked_at.tzinfo else checked_at.replace(tzinfo=timezone.utc)
+    )

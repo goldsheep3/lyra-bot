@@ -1,0 +1,171 @@
+from typing import Optional, Collection
+
+from ..utils.models import Server, ChartID
+from ..utils.map import Versions
+from .. import utils
+
+from sqlalchemy import select, tuple_
+from sqlalchemy.orm import selectinload, noload, load_only
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import _models as db
+from ._b50_cache import _lock_b50_cache_user, refresh_locked_cache
+from ._batch import _chunked
+from ._provider import provider_column
+
+
+def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:
+    """计算单条成绩当前应缓存的 DXRating"""
+    chart = mca.chart
+    if chart is None:
+        raise ValueError("MaiChartAch.chart is required to calculate DXRating")
+
+    version = current_version if current_version is not None else Versions.latest(mca.server)
+    ap_bonus = utils.get_ap_bonus_value(version)
+
+    if mca.server == Server.JP:
+        level = chart.lv_jp
+    else:
+        level = chart.lv_cn
+        if level is None:
+            return 0
+
+    return utils.get_dxrating(mca.achievement, level, ap_bonus, combo=mca.combo)
+
+
+async def _refresh_single_user_dxrating_cache(
+    *,
+    aid: int,
+    server: Server,
+    session: AsyncSession,
+    provider: str | None = None,
+) -> None:
+    user = await _lock_b50_cache_user(aid=aid, server=server, session=session, create_if_empty=True)
+    assert user is not None
+    if provider is None or provider == getattr(user, provider_column(server).key):
+        await refresh_locked_cache(user, server, session)
+
+
+async def _refresh_metadata(
+    *,
+    server: Server,
+    shortids: Collection[int] | None = None,
+    chartids: Collection[ChartID] | None = None,
+    session: AsyncSession,
+) -> None:
+    """刷新谱面元数据。
+
+    Args:
+        server: 服务器。
+        shortids: 待刷新的 shortid 列表。
+        chartids: 待刷新的谱面标识列表。
+        session: 数据库会话。
+    """
+    if not shortids and not chartids:
+        return
+
+    affected_aids: set[int] = set()
+
+    # 1. 定数变更：重算对应谱面的单曲 dxrating_cache，并收集受影响玩家
+    if chartids:
+        current_version = Versions.latest(server)
+        mca_list: list[db.MaiChartAch] = []
+        for _chunk in _chunked(chartids):
+            stmt = (
+                select(db.MaiChartAch)
+                .options(
+                    selectinload(db.MaiChartAch.chart).options(
+                        load_only(
+                            db.MaiChart.shortid, db.MaiChart.difficulty,
+                            db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                            raiseload=True,
+                        ),
+                        noload(db.MaiChart.achs),
+                        noload(db.MaiChart.maidata),
+                    ),
+                )
+                .where(
+                    db.MaiChartAch.server == server,
+                    tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
+                )
+            )
+            mca_list.extend((await session.execute(stmt)).scalars().all())
+
+        for mca in mca_list:
+            mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
+            affected_aids.add(mca.aid)
+
+        if mca_list:
+            await session.flush()
+
+    # 2. 版本变更：单曲定数未变，但可能影响 B15/B35 归属，仅收集受影响玩家
+    if shortids:
+        stmt_users = (
+            select(db.MaiChartAch.aid)
+            .where(
+                db.MaiChartAch.server == server,
+                db.MaiChartAch.shortid.in_(list(shortids)),
+            )
+            .distinct()
+        )
+        version_aids = (await session.execute(stmt_users)).scalars().all()
+        affected_aids.update(version_aids)
+
+    # 3. 统一刷新所有受影响玩家的 B50 汇总缓存（已去重）
+    for aid in sorted(affected_aids):
+        await _refresh_single_user_dxrating_cache(
+            aid=aid,
+            server=server,
+            session=session,
+        )
+
+async def _refresh_user_charts_dxrating(
+    *,
+    aid: int,
+    server: Server,
+    chartids: Collection[ChartID],
+    provider: str | None = None,
+    session: AsyncSession,
+) -> None:
+    """重算指定谱面成绩的 DXRating 并同步刷新用户分数缓存"""
+    if not chartids:
+        return
+
+    current_version = Versions.latest(server)
+    mca_list: list[db.MaiChartAch] = []
+    for _chunk in _chunked(chartids):
+        stmt = (
+            select(db.MaiChartAch)
+            .options(
+                selectinload(db.MaiChartAch.chart).options(
+                    load_only(
+                        db.MaiChart.shortid, db.MaiChart.difficulty,
+                        db.MaiChart.lv_jp, db.MaiChart.lv_cn,
+                        raiseload=True,
+                    ),
+                    noload(db.MaiChart.achs),
+                    noload(db.MaiChart.maidata),
+                ),
+            )
+            .where(
+                db.MaiChartAch.server == server,
+                db.MaiChartAch.aid == aid,
+                tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
+            )
+        )
+        if provider is not None:
+            stmt = stmt.where(db.MaiChartAch.provider == provider)
+        mca_list.extend((await session.execute(stmt)).scalars().all())
+
+    for mca in mca_list:
+        mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
+
+    if mca_list:
+        await session.flush()
+
+    await _refresh_single_user_dxrating_cache(
+        aid=aid,
+        server=server,
+        provider=provider,
+        session=session,
+    )

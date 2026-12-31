@@ -2,20 +2,6 @@
 plugin_name: "maib / 小梨音游核心"
 help: "帮助"
 
-# link 查询与绑定
-link:
-  query_disabled: "查询功能正在开发中，敬请期待！"
-  only_qq: "此操作仅支持通过 QQ 进行"
-  tip: "请在其他平台的 LyraBot 中输入以下命令完成绑定，该信息五分钟内有效。"
-  invalid_hash: "提供的 hash 值无效或已过期"
-  not_found: "未找到匹配的绑定信息"
-  success: "绑定成功！"
-  unlink_success: "解绑成功！"
-  not_platform: "未知平台"
-  not_linked: "你似乎还没有绑定 QQ 号~请使用「绑定link」尝试绑定"
-  onebot_no_bind: "你可以直接操作的（）QQ 之间不能绑定的"
-  get_more_info: "你还没有绑定 QQ 号，绑定后可以同步游玩数据哦！"
-
 # ra_calc
 rc:
   help: |-
@@ -40,10 +26,10 @@ ad:
         可以下载当前数据库中存在的 Simai 谱面文件
         可以直接回复任何 bot 消息中，包含谱面 id 数字的消息自动获取 id
         [ADX|ZIP] 选择谱面文件格式，默认为 AstroDX 可直接读取的 .adx
-  no_maidata: "没有找到id为{short_id}的谱面的数据！可能还没被收录，请联系监护人确认喔qwq"
+  no_maidata: "没有找到id为{shortid}的谱面的数据！可能还没被收录，请联系监护人确认喔qwq"
   bad_id: "请提供正确的乐曲 ID 哦qwq"
   no_chart_file: "谱面文件不存在！可能还没被收录，请联系监护人确认喔qwq"
-  prepare: "请稍候——小梨开始准备 id{target_short_id} 的谱面文件啦！"
+  prepare: "请稍候——小梨开始准备 id{shortid} 的谱面文件啦！这个谱面包大概{size}喔"
   error: "小梨在处理谱面文件时遇到了问题，请联系监护人确认喔qwq"
   warn:
     no_folder: |-
@@ -79,8 +65,22 @@ alias:
   add:
     success: "成功为 {shortid} 添加别名【{alias}】！"
     already_exists: "这个别名似乎已经存在了捏~"
+    failed:
+      unknown: "添加别名时遇到了未知问题，请稍后再试~"
   remove:
     deletion_not_supported: "目前还不能自助删除别名喔~"
+    not_found: "没有找到这个别名喔~"
+    not_owner: "这个别名不是你添加的，暂时不能删除喔~"
+    success: "成功为 {shortid} 删除别名【{alias}】！"
+    failed:
+      unknown: "删除别名时遇到了未知问题，请稍后再试~"
+  invalid_command: "想对别名做什么owo如果是添加的话，用「添加别名 id11951 科学」就可以了喔"
+
+# # provider
+# provider:
+#   help: "发送「成绩来源」查看可选项，发送「成绩来源 CN 来源名」或「成绩来源 JP 来源名」切换。"
+#   options: "{server} 当前为 {current}，可选 {choices}"
+#   saved: "你的 {server} 默认成绩来源已设为 {source}。"
 
 # b50
 b50:
@@ -90,17 +90,17 @@ b50:
         [CN|JP] 表示绘制国服或日服的成绩图
         如果需要绘制日服成绩图，请先通过 lyra-sync 上传日服成绩数据
   all_not_supported: "混合成绩图还在开发中，暂时无法使用哦qwq"
-  qq_parsing_failed: "小梨没找到合适的查询目标……？请联系监护人确认"
+  target_not_found: "小梨没找到合适的查询目标……？请联系监护人确认"
   drawing: "小梨正在绘制 b50 图片，请稍候……"
   other_updated: "小梨发现查询对象的水鱼数据有更新，已经为TA更新到了最新！"
-  no_jp_data: "你还没有日服数据！可以通过 lyra-sync 上传成绩后再试哦！"
-  no_cn_data: "你还没有国服数据！可以上传水鱼成绩后再试哦！"
+  no_jp_data: "你还没有日服 {source} 数据！可以通过 lyra-sync 上传成绩后再试哦！"
+  no_cn_data: "你还没有国服 {source} 数据！可以绑定查分器后再试哦！"
 
 # sync
 sync:
   help: |-
     sytb
-        强制同步你当前用户的水鱼数据。b50 绘图时会自动尝试同步水鱼数据
+        强制同步本人的水鱼成绩。国服默认来源为水鱼时，绘制国服 B50 也会尝试自动同步。
 
     获取同步码
         获取一个 lyra-maisync 同步码，用于 lyra-maisync 篡改猴脚本的自动上传
@@ -109,7 +109,17 @@ sync:
     lyra-maisync
     脚本安装链接：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     脚本中需要设置的远程地址：https://lyra-ciane.icu
+  dxra:
+    legacy: "小梨正在尝试导入 lyra-maisync v0.2.3 脚本的数据，请稍候~"
+    unsupported: "小梨暂时还不支持 dxrating v1 的成绩数据导入喔qwq"
+    v3: "小梨正在尝试导入 lyra-maisync v0.3 脚本的数据，请稍候~"
   sy:
+    need_consent: "国服成绩未刷新，请由玩家本人发送 sytb 完成水鱼授权。"
+    auth_failed: "水鱼认证失败，请由玩家本人发送 sytb 重试。"
+    rate_limited: "水鱼请求已限流，请在 {seconds} 秒后重试。"
+    unavailable: "水鱼同步暂时失败，当前仅显示本地数据。"
+    conflict: "水鱼账号或绑定有变，请由玩家本人核对账号后发送 sytb。"
+    synced: "小梨从水鱼查分器获取到最新成绩啦！"
     syncing: "小梨正在尝试从水鱼查分器获取你的最新成绩数据！"
     no_update: "检查过啦！小梨记录的成绩数据已经是最新的啦。"
 
@@ -124,11 +134,15 @@ maime:
 
     查询aime <ACCESS后四位|ACCESS完整卡号>
         查询该 ACCESS 卡号的绑定信息以寻找卡片主人
+
+    查看aime [完整|full]
+        查看你绑定的所有 Aime ACCESS 卡号，默认只显示前后四位
   link:
     success: "已经将该卡片绑定到你的账户~"
     error:
       unknown: "绑定该卡片时遇到了意外的错误，请联系监护人确认喔qwq"
       linked: "该卡片已经被绑定到其他账户了~"
+      linked_self: "该卡片已经绑定到你的账户了~"
   unlink:
     success: "已经将该卡片从你的账户解绑~"
     error:
@@ -136,22 +150,23 @@ maime:
       not_found: "未找到该卡片的绑定信息~"
       not_owner: "该卡片不属于你的账户~"
   lost:
-    success: "卡号 {card} 属于 {qq}，你可以尝试联系该音游痴喵（"
+    find: "卡号 {card} 有相应记录！\n这位音游痴留下了信息：{hint}"
     error:
-      not_found: "这张卡片还没在这里绑定过，或者是被解绑的状态喵（"
+      unknown: "查询卡片时遇到了意外的错误，请联系监护人确认喔qwq"
+      self: "这张卡明明就是你的嘛——"
+      not_link: "这张卡片之前被解绑过，现在还没人绑定喔（"
+      not_found: "这张卡片还没被绑定喔（"
       multiple_found: "这张卡片被绑定到了多个账户，只能麻烦你用完整 access 重试一次了qwq"
 
   list:
     empty: "你还没有绑定任何卡片哦~"
     header: "你绑定了以下卡片："
-    item: "{masked} ({create_at})"
-    item_full: "{access} ({create_at})"
+    item: "{access} ({create_at})"
 
 # Exception Tip
 error:
   low_memory: "当前为低内存模式，暂停了这项功能的图片生成喵( ๑ŏ ﹏ ŏ๑ )"
   invalid_user_id: "无法解析 str 格式的 user_id: {raw_uid}"
-  user_not_found: "未找到绑定的 QQ 账号，请先使用 link 功能绑定 QQ 号"
   unexpected: "不支持的平台类型"
   common: "小梨遇到了意外的错误，请联系监护人确认喔qwq"
   platform_not_supported: "意外错误(Platform Not Supported)，请联系监护人确认喔qwq"

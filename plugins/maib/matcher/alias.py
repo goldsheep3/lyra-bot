@@ -1,20 +1,20 @@
-from typing import Optional
 import re
+from typing import Optional
 
 from nonebot import on_regex
 from nonebot.params import RegexGroup
 from nonebot.internal.matcher import Matcher
-from nonebot.adapters import Event
+from nonebot.adapters import Bot, Event
 
 # -- platform adapter --
-from nonebot.adapters.onebot.v11 import (Event as OneBotV11Event,
-                                         GroupMessageEvent as OneBotV11GroupMessageEvent,)
+from nonebot.adapters.onebot.v11 import (Event as OneBotV11Event,)
 
 from nonebot.adapters.telegram import (Event as TGEvent,)
 
+from nonebot_plugin_locales import get_aid
+
 from .. import services
 from . import Reply, reply
-from .context import get_maiuser
 
 
 # 设置乐曲别名
@@ -22,7 +22,7 @@ mai_alias = on_regex(r"^(添加|删除)别名\s+(?:(?:id)?(\d+)\s+)?([^\s]+)$", 
 
 
 @mai_alias.handle()
-async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
+async def mai_alias_handled(bot: Bot, event: Event, matcher: Matcher, groups: tuple = RegexGroup(), reply: Reply = reply):
     """处理命令: 添加别名 id11451 xxx / 添加别名 xxx（从回复取 ID）"""
     action, shortid, alias = groups
 
@@ -48,34 +48,39 @@ async def mai_alias_handled(event: Event, matcher: Matcher, groups: tuple = Rege
         await matcher.finish(await reply("info.invalid_id"))
         return
 
-    try:
-        mdt: Optional[services.MaiData] = await services.get_mdt.id(short_id)
-        if not mdt:
-            raise ValueError
-    except (ValueError, TypeError):
-        await matcher.finish(await reply("info.invalid_id"))
-        return
+    aid = await get_aid(bot, event)
 
-    try:
-        maiuser = await get_maiuser(event)
-    except ValueError as e:
-        await matcher.finish(str(e))
-        return
-
-    qq = maiuser.user_id
-    if isinstance(event, OneBotV11GroupMessageEvent):
-        group_id = event.group_id
-    elif isinstance(event, TGEvent):
-        group_id = -3  # 标记：来自于 Telegram
-    else:
-        group_id = None
-
-    if action == "添加":
-        # 添加别名
-        new_alias = await services.add_ma(short_id, alias, qq, group_id)
-        if new_alias:
-            await matcher.finish(await reply("alias.add.success", shortid=str(short_id), alias=alias))
+    msg = ""
+    if action in ("添加",):
+        try:
+            await services.alias.add_alias(short_id, alias, aid=aid)
+        except services.alias.AliasNotFoundSongError:
+            msg = await reply("info.invalid_id")
+        except services.alias.AliasExistsError:
+            msg = await reply("alias.add.already_exists")
+        except services.alias.AliasError:
+            msg = await reply("alias.add.failed.unknown")
         else:
-            await matcher.finish(await reply("alias.add.already_exists"))
+            msg = await reply("alias.add.success",
+                              shortid=str(short_id), alias=alias)
+
+    elif action in ("删除",):
+        try:
+            await services.alias.remove_alias(short_id, alias, aid=aid)
+        except services.alias.AliasNotFoundSongError:
+            msg = await reply("info.invalid_id")
+        except services.alias.AliasNotExistsError:
+            msg = await reply("alias.remove.not_found")
+        except services.alias.AliasNotOwnerError:
+            msg = await reply("alias.remove.not_owner")
+        except services.alias.AliasError:
+            msg = await reply("alias.remove.failed.unknown")
+        else:
+            msg = await reply("alias.remove.success",
+                              shortid=str(short_id), alias=alias)
+
     else:
-        await matcher.finish(await reply("alias.remove.deletion_not_supported"))
+        msg = await reply("alias.invalid_command")
+
+    await matcher.finish(msg)
+    return
