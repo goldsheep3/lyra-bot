@@ -107,6 +107,10 @@ sync:
     lyra-maisync
     スクリプトのインストールリンク：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     スクリプトで設定するリモートアドレス：https://lyra-ciane.icu
+  dxra:
+    legacy: "lyra-maisync v0.2.3 のデータをインポートしています…"
+    unsupported: "dxrating v1 のスコアのインポートにはまだ対応していません。"
+    v3: "lyra-maisync v0.3 のデータをインポートしています…"
   sy:
     need_consent: "中国版の成績を更新できませんでした。プレイヤー本人が sytb を送信して水魚を認証してください。"
     auth_failed: "水魚の認証に失敗しました。本人が sytb を送信して再試行してください。"

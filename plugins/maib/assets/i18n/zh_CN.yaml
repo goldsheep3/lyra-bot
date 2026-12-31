@@ -109,6 +109,10 @@ sync:
     lyra-maisync
     脚本安装链接：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     脚本中需要设置的远程地址：https://lyra-ciane.icu
+  dxra:
+    legacy: "小梨正在尝试导入 lyra-maisync v0.2.3 脚本的数据，请稍候~"
+    unsupported: "小梨暂时还不支持 dxrating v1 的成绩数据导入喔qwq"
+    v3: "小梨正在尝试导入 lyra-maisync v0.3 脚本的数据，请稍候~"
   sy:
     need_consent: "国服成绩未刷新，请由玩家本人发送 sytb 完成水鱼授权。"
     auth_failed: "水鱼认证失败，请由玩家本人发送 sytb 重试。"

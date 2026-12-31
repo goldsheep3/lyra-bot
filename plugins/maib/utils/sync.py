@@ -4,9 +4,10 @@ from __future__ import annotations
 import base64
 import gzip
 import re
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
+from typing import Any, Awaitable, Callable, Literal, Mapping, Optional, Sequence
 
 import orjson
 
@@ -21,7 +22,8 @@ __all__ = [
     "parse_sy_player_record",
     "get_sy_records",
     # lyra-maisync 数据解析
-    "parse_lyra_maisync_data",
+    "ParsedMaisync",
+    "parse_maisync",
     "normalize_legacy_lyra_record",
     "build_legacy_lyra_ach_list",
     "LegacyLyraImportResult",
@@ -58,38 +60,42 @@ class LegacyLyraImportResult:
     parse_failed_items: list[str] = field(default_factory=list)
 
 
-# For: `~/services/achievement.py`, `~/services/refactoring/_record.py`
+@dataclass(slots=True)
+class ParsedMaisync:
+    kind: Literal["legacy", "dxra", "v3"]
+    version: str
+    data: list[Any]
 
 
-# For: `/webapi/__init__.py`, `~/matcher/sync.py`
-def parse_lyra_maisync_data(raw_bytes: bytes) -> tuple[Any, str]:
-    """解析 lyra-maisync 的 json.gz.base64 数据。"""
-    try:
-        decoded_str = raw_bytes.decode('utf-8')
-    except UnicodeDecodeError as e:
-        raise ValueError(f'输入数据非有效的 UTF-8 编码：{e}')
-
-    match = _LYRA_HEADER_PATTERN.match(decoded_str)
-    if not match:
-        raise ValueError('数据头部格式不符合预期规范')
-
-    file_version = match.group('version')
-    b64_payload = match.group('payload')
-
-    try:
-        compressed_bytes = base64.b64decode(b64_payload)
-    except Exception as e:
-        raise ValueError(f'Base64 解码失败：{e}')
-
-    try:
-        json_bytes = gzip.decompress(compressed_bytes)
-    except Exception as e:
-        raise ValueError(f'Gzip 解压失败：{e}')
+def parse_maisync(raw_bytes: bytes) -> ParsedMaisync | None:
+    """按内容识别旧版脚本、dxrating v1 和 lyra-maisync 压缩数据。"""
+    raw = raw_bytes.strip()
+    if raw.startswith((b"[", b"{")):
+        try:
+            data = orjson.loads(raw)
+        except orjson.JSONDecodeError:
+            return None
+        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+            return None
+        head = data[0]
+        sheet_id = head.get("sheetId")
+        if isinstance(sheet_id, str) and "__dxrt__" in sheet_id:
+            return ParsedMaisync("legacy", "v0.2.3", data)
+        if "identity" in head and "sheetId" in head:
+            return ParsedMaisync("dxra", "dxra_v1", data)
+        return None
 
     try:
-        return orjson.loads(json_bytes), file_version
-    except Exception as e:
-        raise ValueError(f'JSON 解析失败：{e}')
+        match = _LYRA_HEADER_PATTERN.fullmatch(raw.decode("utf-8"))
+        if not match:
+            return None
+        compressed = base64.b64decode(match["payload"], validate=True)
+        data = orjson.loads(gzip.decompress(compressed))
+    except (ValueError, OSError, EOFError, zlib.error):
+        return None
+    if not isinstance(data, list) or not data or not match["version"].startswith("v0.3."):
+        return None
+    return ParsedMaisync("v3", match["version"], data)
 
 
 def normalize_legacy_lyra_record(record: Mapping[str, Any]) -> LegacyLyraRecord:

@@ -19,6 +19,8 @@ from ..utils.enums import Server
 from ..utils.models import LMaiDXRatingData, LMaiDXRatingEntry
 
 
+# TODO: 用 B50、单曲查询和批量同步的真实数据对比 selectin 与 raise_on_sql。
+# 记录 SQL 次数、加载行数和耗时，验证显式预加载覆盖所有转换路径后再决定默认策略。
 D_T = Union[datetime, int, float, None]
 Cabinet = Literal["SD", "DX"]
 RecordType = Literal["history", "best"]

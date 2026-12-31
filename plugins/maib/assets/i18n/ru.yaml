@@ -105,6 +105,10 @@ sync:
     lyra-maisync
     Ссылка для установки скрипта: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Удалённый адрес, который нужно указать в скрипте: https://lyra-ciane.icu
+  dxra:
+    legacy: "Импорт данных lyra-maisync v0.2.3…"
+    unsupported: "Импорт результатов dxrating v1 пока не поддерживается."
+    v3: "Импорт данных lyra-maisync v0.3…"
   sy:
     need_consent: "Результаты CN не обновлены. Игроку нужно отправить sytb для авторизации в Diving Fish."
     auth_failed: "Ошибка авторизации Diving Fish. Игрок может повторить попытку командой sytb."

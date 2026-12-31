@@ -105,6 +105,10 @@ sync:
     lyra-maisync
     Script installation link: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js
     Remote address to configure in the script: https://lyra-ciane.icu
+  dxra:
+    legacy: "Importing lyra-maisync v0.2.3 data…"
+    unsupported: "Importing dxrating v1 scores is not supported yet."
+    v3: "Importing lyra-maisync v0.3 data…"
   sy:
     need_consent: "CN scores were not refreshed. The player can send sytb to authorize Diving Fish."
     auth_failed: "Diving Fish authentication failed. The player can send sytb to retry."

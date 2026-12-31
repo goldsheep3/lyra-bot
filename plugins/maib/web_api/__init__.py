@@ -17,7 +17,7 @@ try:
     from .mcp import create_mcp_app
 except ImportError:  # 未安装 mcp 依赖时不影响 maib 其余 Web API
     create_mcp_app = None  # type: ignore[assignment]
-from ..utils.sync import parse_lyra_maisync_data
+from ..utils.sync import parse_maisync
 
 
 router = APIRouter(tags=["maib-sync"])
@@ -82,13 +82,11 @@ def _raise_pair_error(exc: Exception) -> None:
 async def _process_uploaded_payload(aid: int, payload: str) -> None:
     """在响应已返回后解析上传数据、写入记录并刷新派生成绩。"""
     try:
-        file_data, file_version = parse_lyra_maisync_data(payload.encode("utf-8"))
-        if not isinstance(file_data, list) or len(file_data) == 0:
-            raise ValueError("empty_payload")
-        if not file_version.startswith("v0.3."):
-            raise ValueError(f"unsupported_version:{file_version}")
+        parsed = parse_maisync(payload.encode("utf-8"))
+        if parsed is None or parsed.kind != "v3":
+            raise ValueError("invalid_v3_payload")
 
-        report = await services.achievement.ingest_records(file_data, aid=aid)
+        report = await services.achievement.ingest_records(parsed.data, aid=aid)
         logger.info("maib 在线同步后台处理完成: %s", report)
     except Exception:
         logger.exception("maib 在线同步后台处理失败: aid=%s", aid)

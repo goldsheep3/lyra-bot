@@ -25,7 +25,7 @@ from .. import config, utils, services, image_gen, network
 from ..utils.constants import DIVING_FISH_PROVIDER, LYRASYNC_PROVIDER
 from ..utils.models import MaiChartAch, Server
 from ..utils.report import AchUpdateReport
-from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
+from ..utils.sync import build_legacy_lyra_ach_list, parse_maisync
 from . import Reply, reply, rule_is_private
 from .message import build_msg
 from ..network.diving_fish import ConsentRequired, DivingFishError
@@ -69,17 +69,6 @@ async def onebot_v11_read_file(bot: OneBotV11Bot, file_id: str) -> Optional[byte
 
     return None
 
-async def onebotv11_read_json(bot: OneBotV11Bot, file_id_or_bytes: str | bytes) -> Optional[Any]:
-    """NapCat OneBotV11 JSON 文件解析"""
-    
-    file_bytes = await onebot_v11_read_file(bot, file_id_or_bytes) if isinstance(file_id_or_bytes, str) else file_id_or_bytes
-    if file_bytes is not None:
-        try:
-            return orjson.loads(file_bytes)
-        except Exception as e:
-            logger.debug(f"JSON 解析失败: {e}")
-            return None
-    return None
 
 async def tg_read_file(bot: TGBot, file_id: str) -> Optional[bytes]:
     """Telegram 文件解析为原始字节。"""
@@ -94,15 +83,6 @@ async def tg_read_file(bot: TGBot, file_id: str) -> Optional[bytes]:
     return None
 
 
-async def tg_read_json(bot: TGBot, file_id: str) -> Optional[Any]:
-    """Telegram JSON 文件解析"""
-    file_bytes = await tg_read_file(bot, file_id)
-    if file_bytes is not None:
-        try:
-            return orjson.loads(file_bytes)
-        except Exception as e:
-            logger.debug(f"Telegram JSON 解析失败: {e}")
-    return None
 
 async def _build_sy_records_hash(records: list[dict[str, Any]]) -> str:
     """与历史缓存保持一致，忽略记录顺序和字典键顺序。"""
@@ -318,69 +298,35 @@ async def get_sync_code_handled(bot: Bot, event: Event, matcher: Matcher, reply:
 
 @file_receiver.handle()
 async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = reply):
-    file_name: str = ""
-    file_version: Optional[str] = None
-    file_data: Optional[Any] = None
-
     if isinstance(event, OneBotV11PrivateMessageEvent) and isinstance(bot, OneBotV11Bot):
-        # OneBotV11 文件消息解析
         try:
-            onebotv11_file_seg = event.get_message()["file"][0]
-            onebotv11_file_id = onebotv11_file_seg.data.get("file_id")
-            assert type(onebotv11_file_id) is str
-            file_name = onebotv11_file_seg.data.get("file", "")
+            file_id = event.get_message()["file"][0].data.get("file_id")
         except (KeyError, IndexError):
             return
-
-        if file_name.endswith(".json"):
-            file_data = await onebotv11_read_json(bot, file_id_or_bytes=onebotv11_file_id)
-        else:
-            file_bytes = await onebot_v11_read_file(bot, onebotv11_file_id)
-            if file_bytes is not None:
-                try:
-                    file_data, file_version = parse_lyra_maisync_data(file_bytes)
-                except Exception as e:
-                    logger.debug(f"lyra-maisync 数据解析失败: {e}")
-                    return
-
-    elif isinstance(event, TGPrivateMessageEvent) and isinstance(bot, TGBot):
-        # Telegram 文件消息解析
-        tg_msg = event.telegram_model.message
-        if not (tg_msg and tg_msg.document):
+        if not isinstance(file_id, str) or not file_id:
             return
-        file_name = tg_msg.document.file_name or ""
-
-        if file_name.endswith(".json"):
-            file_data = await tg_read_json(bot, tg_msg.document.file_id)
-        else:
-            file_bytes = await tg_read_file(bot, tg_msg.document.file_id)
-            if file_bytes is not None:
-                try:
-                    file_data, file_version = parse_lyra_maisync_data(file_bytes)
-                except Exception as e:
-                    logger.debug(f"Telegram lyra-maisync 数据解析失败: {e}")
-                    return
-
+        file_bytes = await onebot_v11_read_file(bot, file_id)
+    elif isinstance(event, TGPrivateMessageEvent) and isinstance(bot, TGBot):
+        message = event.telegram_model.message
+        if not message or not message.document or not message.document.file_id:
+            return
+        file_bytes = await tg_read_file(bot, message.document.file_id)
     else:
-        return  # 静默退出未被捕获的其他情况
-
-    aid = await get_aid(bot, event)
-    file_version = file_version or "v0.2.3"  # dxrating.net 兼容脚本的默认版本号
-
-    if not isinstance(file_data, list) or len(file_data) == 0:
         return
 
-    if file_version == "v0.2.3":
-        # v0.2.3 / dxrating.net 兼容脚本的导入逻辑，检查 sheetId 字段
-        if not any(
-            isinstance(row, dict)
-            and isinstance(sheet_id := row.get("sheetId"), str)
-            and "__dxrt__" in sheet_id
-            for row in file_data
-        ):
-            return
+    if not file_bytes:
+        return
+    parsed = parse_maisync(file_bytes)
+    if parsed is None:
+        return
+    if parsed.kind == "dxra":
+        await matcher.finish(await reply("sync.dxra.unsupported"))
+        return
 
-        await matcher.send("lyra-maisync v0.2.3 脚本数据导入中~请稍等片刻~")
+    aid = await get_aid(bot, event)
+    file_data = parsed.data
+    if parsed.kind == "legacy":
+        await matcher.send(await reply("sync.dxra.legacy"))
 
         title_type_cache: dict[tuple[str, str], tuple[Optional[int], str]] = {}
 
@@ -447,9 +393,8 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         await build_msg(matcher, event, _import_report_payload(report), tag='finish')
         return
 
-    if file_version.startswith("v0.3."):
-        # v0.3.0 / *.json.gz.b64 版本的导入逻辑
-        await matcher.send("lyra-maisync3 脚本数据导入中~请稍等片刻~")
+    if parsed.kind == "v3":
+        await matcher.send(await reply("sync.dxra.v3"))
 
         try:
             report = await services.achievement.ingest_records(file_data, aid=aid)
