@@ -4,7 +4,7 @@ from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Bot, Event
 
 from .. import config, services, image_gen
-from ..image_gen._components import GridBoard, GridSection, MiniBoxBadge
+from ..image_gen._components import GridBoard, GridSection, MiniBoxBadge, UserHeaderBadge
 from ..utils.enums import Difficulty, UICode
 from ..utils.models import ChartData
 from ..utils.enums import Server, ServerScope, SLevelSource
@@ -98,9 +98,8 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
     if scope == ServerScope.CN and "other" not in groups:
         notice = await sync.refresh_cn_for_query(bot, event, matcher, reply, target_aid=target_aid)
 
-    if "level" in groups:
-        level = groups.get("level")
-        assert type(level) is str
+    level = groups.get("level")
+    if level:
         if "." in level:
             # get_chart_by_level
             level_float = round(float(level), 1)
@@ -169,17 +168,23 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
     avatar = await avatar_for(target_aid)
     for index, chart_map in enumerate(chart_maps, start=1):
         sections = []
-        for charts in chart_map.values():
+        for constant, charts in chart_map.items():
             if not charts:
                 continue
             images = (
                 MiniBoxBadge.box(chart.maidata, chart.difficulty, server=server, ui_code=ui_code)
                 for chart in charts
             )
-            sections.append(GridSection(images, len(charts), first_img=MiniBoxBadge.empty()))
+            header = MiniBoxBadge.empty()
+            if level:
+                with UserHeaderBadge.fliter(f"{constant:.1f}", label="CONST") as badge:
+                    offset = ((header.width - badge.width) // 2, (header.height - badge.height) // 2)
+                    header.alpha_composite(badge, offset)
+            sections.append(GridSection(images, len(charts), first_img=header))
 
         with GridBoard.draw(
             sections,
+            level_filter=level,
             dxrating=maiuser.get_dxrating_data(server)["total"],
             updated=maiuser.get_formated_time(server),
             server=server,

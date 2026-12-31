@@ -39,6 +39,7 @@ class GridBoard:
         updated: str,
         server: Server,
         username: str = "maimai",
+        level_filter: str | None = None,
         avatar: bytes | Image.Image | None = None,
         line_width: int = 6,
         box_size: tuple[float, float] = MiniBoxBadge.size(),
@@ -50,7 +51,7 @@ class GridBoard:
         width = line_width * box_size[0] + (line_width - 1) * cls.gap + 2 * cls.margin
         margin_px = ms.x(cls.margin)
         boards = [UserHeaderBadge.board(
-            dxrating=dxrating, username=username, avatar=avatar,
+            dxrating=dxrating, username=username, avatar=avatar, level_filter=level_filter,
             display_content=f"Update: [{server.value}] {updated}", dan=None, ms=MS(ms * 0.6),
         )]
         for section in sections:
