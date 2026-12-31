@@ -2,136 +2,22 @@
 
 from __future__ import annotations
 
-import time
 from typing import Sequence
 
-from sqlalchemy import false, select, func, tuple_, update, Table
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from nonebot_plugin_datastore import create_session as get_session
 
-from ..utils.models import LMaiB50Data, LMaiB50LiteData, LMaiDXRatingData, LMaiDXRatingEntry, ChartData, ChartID
-from ..utils.constants import DEFAULT_PROVIDER, DEFAULT_DATETIME
+from ..utils.models import (
+    LMaiB50Data, LMaiB50LiteData, LMaiMergedB50Data, LMaiDXRatingData, LMaiDXRatingEntry, ChartData, ChartID,
+)
+from ..utils.constants import DEFAULT_PROVIDER
 from ..utils.enums import Server, B50SpecialTag
 from ..utils.map import Versions
 from . import _models as db
-from nonebot import logger
-
-
-async def _lock_b50_cache_user(
-    *,
-    aid: int,
-    server: Server,
-    session: AsyncSession,
-    create_if_empty: bool = False,
-) -> db.MaiUser | None:
-    """在读取用于回写的成绩之前，串行化同一用户的汇总写入。"""
-    if session.get_bind().dialect.name == "sqlite":
-        # SQLite 无行锁，先开启写事务以避免读到旧快照。
-        table = db.MaiUser.__table__
-        assert isinstance(table, Table)
-        await session.execute(update(table).where(false()).values(aid=table.c.aid))
-
-    stmt = select(db.MaiUser).where(db.MaiUser.aid == aid).with_for_update().execution_options(populate_existing=True)
-    user = await session.scalar(stmt)
-    if user is not None:
-        return user
-
-    if not create_if_empty:
-        has_scores = select(db.MaiChartAch.id).where(
-            db.MaiChartAch.aid == aid,
-            db.MaiChartAch.server == server,
-            db.MaiChartAch.provider == DEFAULT_PROVIDER[server],
-        ).exists()
-        if not await session.scalar(select(has_scores)):
-            return None
-
-    try:
-        async with session.begin_nested():
-            user = db.MaiUser(aid=aid)
-            session.add(user)
-            await session.flush()
-    except IntegrityError:
-        user = await session.scalar(stmt)
-        if user is None:
-            raise
-    return user
-
-
-def _write_b50_cache(user: db.MaiUser, data: LMaiB50LiteData) -> None:
-    if data.server == Server.CN:
-        user.cn_current_version = data.current_version
-        user.cn_update_at = data.update_at
-        user.cn_dxra_data = data.dxrating
-    else:
-        user.jp_current_version = data.current_version
-        user.jp_update_at = data.update_at
-        user.jp_dxra_data = data.dxrating
-
-
-async def _get_b50_lite(
-    *,
-    aid: int,
-    server: Server,
-    provider: str | None,
-    current_version: int | None,
-    cut_version: int | None,
-    session: AsyncSession
-) -> LMaiB50LiteData:
-    def _rating_stats(rows: Sequence[tuple[int, int, int]]) -> LMaiDXRatingEntry:
-        return LMaiDXRatingEntry(
-            total=sum(rating for _, _, rating in rows),
-            max=rows[0][2] if rows else 0,
-            min=rows[-1][2] if rows else 0,
-        )
-
-    provider = provider or DEFAULT_PROVIDER[server]
-    current_version = current_version if current_version is not None else Versions.latest(server)
-    cut_version = cut_version if cut_version is not None else Versions.b50_cut_version(current_version)
-
-    filters = (
-        db.MaiChartAch.aid == aid,
-        db.MaiChartAch.server == server,
-        db.MaiChartAch.provider == provider,
-    )
-    version = getattr(db.MaiData, server.version_field)
-    stmt = (
-        select(db.MaiChart.shortid, db.MaiChart.difficulty, db.MaiChartAch.dxrating_cache)
-        .join_from(db.MaiChartAch, db.MaiChartAch.chart)
-        .join(db.MaiData, db.MaiChart.shortid == db.MaiData.shortid)
-        .where(*filters, db.MaiData.is_utage.is_(False))
-        .order_by(
-            db.MaiChartAch.dxrating_cache.desc(),
-            db.MaiChartAch.achievement.desc(),
-            db.MaiChartAch.id,
-        )
-    )
-    # _t0 = time.perf_counter()
-    b35 = (await session.execute(stmt.where(version < cut_version).limit(35))).tuples().all()
-    # _t1 = time.perf_counter()
-    b15 = (await session.execute(stmt.where(version >= cut_version).limit(15))).tuples().all()
-    # _t2 = time.perf_counter()
-    b35_stats = _rating_stats(b35)
-    b15_stats = _rating_stats(b15)
-    update_at = await session.scalar(select(func.max(db.MaiChartAch.update_at)).where(*filters))
-    # logger.info(f"[PERF]         b50 b35={len(b35)}:{_t1-_t0:.3f}s b15={len(b15)}:{_t2-_t1:.3f}s max_update_at:{time.perf_counter()-_t2:.3f}s")
-    if update_at is None:
-        update_at = DEFAULT_DATETIME
-    return LMaiB50LiteData(
-        dxrating=LMaiDXRatingData(
-            total=b35_stats["total"] + b15_stats["total"],
-            b35=b35_stats,
-            b15=b15_stats,
-        ),
-        current_version=current_version,
-        server=server,
-        provider=provider,
-        update_at=update_at,
-        special_tag=B50SpecialTag.STANDARD,
-        b35_ids=[ChartID(shortid, difficulty) for shortid, difficulty, _ in b35],
-        b15_ids=[ChartID(shortid, difficulty) for shortid, difficulty, _ in b15],
-    )
+from ._b50_cache import _get_b50_lite, _lock_b50_cache_user, _write_b50_cache
+from ._provider import default_provider_expr, provider_column, validate_provider
 
 
 async def _chart_id_to_data(
@@ -219,20 +105,24 @@ async def get_b50(
     if special_tag != B50SpecialTag.STANDARD:
         raise NotImplementedError(f"Special tag {special_tag} is not implemented yet.")
 
-    default_provider = DEFAULT_PROVIDER[server]
     latest_version = Versions.latest(server)
     standard_cut_version = Versions.b50_cut_version(latest_version)
-    provider = provider or default_provider
     current_version = latest_version if current_version is None else current_version
     cut_version = Versions.b50_cut_version(current_version) if cut_version is None else cut_version
-    should_cache = (
-        provider == default_provider
-        and current_version == latest_version
-        and cut_version == standard_cut_version
-    )
+    standard = current_version == latest_version and cut_version == standard_cut_version
 
     async with get_session() as session:
-        cache_user = await _lock_b50_cache_user(aid=aid, server=server, session=session) if should_cache else None
+        cache_user = None
+        if standard:
+            cache_user = await _lock_b50_cache_user(aid=aid, server=server, session=session)
+            default = getattr(cache_user, provider_column(server).key) if cache_user else DEFAULT_PROVIDER[server]
+            if provider is None:
+                provider = default
+            elif provider != default:
+                cache_user = None
+        elif provider is None:
+            provider = await session.scalar(select(default_provider_expr(aid, server)))
+        assert provider is not None
         lite = await _get_b50_lite(
             aid=aid,
             server=server,
@@ -248,4 +138,53 @@ async def get_b50(
         return result
 
 
-__all__ = ["get_b50"]
+async def get_merged_b50(*, aid: int, server: Server, providers: Sequence[str]) -> LMaiMergedB50Data:
+    """只读计算同服多来源 B50。同谱面保留排名最高的一条完整成绩。"""
+    if isinstance(providers, str):
+        raise ValueError("Expected multiple score providers")
+    sources = tuple(dict.fromkeys(providers))
+    if len(sources) < 2:
+        raise ValueError("Expected at least two distinct score providers")
+    for source in sources:
+        validate_provider(source)
+
+    version = Versions.latest(server)
+    boards = []
+    # 每个来源内谱面唯一，单来源榜外的谱面不会进入合并榜。
+    async with get_session() as session:
+        for source in sources:
+            lite = await _get_b50_lite(
+                aid=aid, server=server, provider=source, current_version=version, cut_version=None, session=session,
+            )
+            boards.append(await _get_b50_standard(aid=aid, lite=lite, session=session))
+
+    def rank(item: ChartData):
+        chart = item.maidata.get_chart(item.difficulty)
+        assert chart is not None
+        score = chart.get_ach(server)
+        return -item.dxrating, -score.achievement, score.id
+
+    def best(items: list[ChartData], limit: int):
+        selected: dict[ChartID, ChartData] = {}
+        for item in sorted(items, key=rank):
+            selected.setdefault(ChartID(item.maidata.shortid, item.difficulty), item)
+            if len(selected) == limit:
+                break
+        rows = list(selected.values())
+        stats = LMaiDXRatingEntry(
+            total=sum(item.dxrating for item in rows),
+            max=rows[0].dxrating if rows else 0,
+            min=rows[-1].dxrating if rows else 0,
+        )
+        return rows, stats
+
+    b35, old = best([item for board in boards for item in board.b35], 35)
+    b15, new = best([item for board in boards for item in board.b15], 15)
+    return LMaiMergedB50Data(
+        server=server, providers=sources, current_version=version,
+        dxrating=LMaiDXRatingData(total=old["total"] + new["total"], b35=old, b15=new),
+        b35=b35, b15=b15,
+    )
+
+
+__all__ = ["get_b50", "get_merged_b50"]

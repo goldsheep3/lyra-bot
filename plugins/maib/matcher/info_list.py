@@ -1,5 +1,6 @@
 from nonebot import on_regex
 from nonebot.params import RegexDict
+from nonebot_plugin_locales import get_aid
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Bot, Event
 
@@ -18,6 +19,33 @@ from .message import MessagePayload, build_msg
 # --- matcher ---
 
 b50 = on_regex(r'^(?:b50|kkb)\s*(?P<args>.*)', priority=1, block=True)
+
+# provider_settings = on_regex(r"^(?:成绩来源|/maiprovider)(?:\s+(?P<args>.*))?$", priority=5, block=True)
+
+
+# @provider_settings.handle()
+# async def handle_provider(
+#     bot: Bot, event: Event, matcher: Matcher, groups: dict = RegexDict(), reply: Reply = reply,
+# ):
+#     aid = await get_aid(bot, event)
+#     choices = await services.user.list_providers(aid=aid)
+#     args = (groups.get("args") or "").split()
+#     if len(args) == 2:
+#         server = {"JP": Server.JP, "CN": Server.CN, "日服": Server.JP, "国服": Server.CN}.get(args[0].upper())
+#         if server is not None and args[1] in choices[server]:
+#             await services.user.set_default_provider(aid=aid, server=server, provider=args[1])
+#             await matcher.finish(await reply("provider.saved", server=server.value, source=args[1]))
+#             return
+
+#     user = await services.user.get_or_create(aid=aid)
+#     lines = [await reply("provider.help")]
+#     for server in Server:
+#         lines.append(await reply(
+#             "provider.options", server=server.value, current=user.get_default_provider(server),
+#             choices=", ".join(choices[server]),
+#         ))
+#     await matcher.finish("\n".join(lines))
+
 
 # scorelist
 # 星宙将 / 檄神 / ...
@@ -205,12 +233,12 @@ async def b50_handled(bot: Bot, event: Event, matcher: Matcher, groups: dict = R
     if not (b50_data.b35 or b50_data.b15):
         # 无谱面数据
         if scope == ServerScope.CN:
-            message = await reply("b50.no_cn_data")
+            message = await reply("b50.no_cn_data", source=b50_data.provider)
             if notice:
                 message += "\n" + notice
             await build_msg(matcher, event, [("text", message)], tag="finish")
         elif scope == ServerScope.JP:
-            await build_msg(matcher, event, [("text", await reply("b50.no_jp_data"))], tag='finish')
+            await build_msg(matcher, event, [("text", await reply("b50.no_jp_data", source=b50_data.provider))], tag='finish')
         return
 
     # 绘制 b50

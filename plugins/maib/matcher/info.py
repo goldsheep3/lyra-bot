@@ -82,8 +82,11 @@ async def mai_what_song_handled(bot: Bot, event: Event, matcher: Matcher, groups
             aid=maiuser.aid,
             mode="blur" if blur_search else "smart",
         )
+    except services.catalog.BlurSearchTooManyResultsError:
+        await matcher.finish(await reply("info.found_too_many_abort"))
+        return
     except ValueError as exc:
-        await matcher.finish(str(exc))
+        await matcher.finish(str(exc) or await reply("info.found_none", keyword=keyword))
         return
     
     # 过滤宴会场 (shortid >= 100000)

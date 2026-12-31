@@ -12,7 +12,7 @@ import orjson
 
 from .models import MaiChartAch, MaiData, MaiRecord, MaiRecordBox
 from .enums import Server
-from .constants import DEFAULT_PROVIDER
+from .constants import LYRASYNC_PROVIDER, DIVING_FISH_PROVIDER
 from ..utils.map import Difficulties, Combos, Syncs
 
 
@@ -162,7 +162,7 @@ def normalize_record(
         shortid=None,
         difficulty=difficulty,
         server=server,
-        provider=DEFAULT_PROVIDER[server],
+        provider=LYRASYNC_PROVIDER,
         aid=aid,
         category=record_type,
         achievement=achievement,
@@ -247,7 +247,7 @@ async def build_legacy_lyra_ach_list(
                     shortid=shortid,
                     difficulty=parsed.difficulty,
                     server=parsed.server,
-                    provider='lyrasync-oto',
+                    provider=LYRASYNC_PROVIDER,
                     aid=aid,
                     achievement=round(parsed.achievement * 10_000),
                     dxscore=parsed.dxscore,
@@ -290,7 +290,7 @@ def _parse_single_sy_record(record: dict, server: Server = Server.CN) -> Optiona
         shortid=shortid,
         difficulty=level_idx + 2,
         server=server,
-        provider='diving-fish',
+        provider=DIVING_FISH_PROVIDER,
         aid=None,
         achievement=achievement,
         dxscore=dxscore,

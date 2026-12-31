@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, validates
 
 from .. import utils
-from ..utils.constants import DEFAULT_DATETIME
+from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
 from ..utils.enums import Server
 from ..utils.models import LMaiDXRatingData, LMaiDXRatingEntry
 
@@ -360,6 +360,10 @@ class MaiUser(Model):
                                        comment="昵称/用户名")
     default_server:    M[Server] = col(String(4), default=Server.CN,
                                        comment="默认服务器 (JP/CN)")
+    jp_default_provider:  M[str] = col(String(16), server_default=DEFAULT_PROVIDER[Server.JP],
+                                       comment="日服默认 Provider")
+    cn_default_provider:  M[str] = col(String(16), server_default=DEFAULT_PROVIDER[Server.CN],
+                                       comment="国服默认 Provider")
     plate_version:   M[int|None] = col(default=None, nullable=True,
                                        comment="清谱牌子版本 (version_jp)")
     plate_code:      M[int|None] = col(default=None, nullable=True,
@@ -455,6 +459,8 @@ class MaiUser(Model):
             aid=self.aid,
             username=self.username,
             default_server=Server.parse(self.default_server),
+            jp_default_provider=self.jp_default_provider,
+            cn_default_provider=self.cn_default_provider,
             plate_version=self.plate_version,
             plate_code=self.plate_code,
             diving_check_at=self.diving_check_at,

@@ -17,6 +17,7 @@ async def _(event: Event, matcher: Matcher, reply: Reply = reply):
         await reply("help") + ": " + await reply("plugin_name"),  # 帮助标题
         await reply("ad.help"),
         await reply("b50.help"),
+        # await reply("provider.help"),
         await reply("rc.help"),
         await reply("sync.help"),
         await reply("info.help"),

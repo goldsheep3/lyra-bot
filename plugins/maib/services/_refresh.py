@@ -10,7 +10,8 @@ from sqlalchemy.orm import selectinload, noload, load_only
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import _models as db
-from . import b50
+from ._b50_cache import _lock_b50_cache_user, refresh_locked_cache
+from ._provider import provider_column
 from nonebot import logger
 
 
@@ -46,22 +47,12 @@ async def _refresh_single_user_dxrating_cache(
     aid: int,
     server: Server,
     session: AsyncSession,
+    provider: str | None = None,
 ) -> None:
-    # _t0 = time.perf_counter()
-    user = await b50._lock_b50_cache_user(aid=aid, server=server, session=session, create_if_empty=True)
-    # logger.info(f"[PERF]       lock_b50_cache_user: {time.perf_counter()-_t0:.3f}s")
+    user = await _lock_b50_cache_user(aid=aid, server=server, session=session, create_if_empty=True)
     assert user is not None
-    # _t0 = time.perf_counter()
-    data = await b50._get_b50_lite(
-        aid=aid,
-        server=server,
-        provider=None,
-        current_version=None,
-        cut_version=None,
-        session=session,
-    )
-    # logger.info(f"[PERF]       _get_b50_lite: {time.perf_counter()-_t0:.3f}s")
-    b50._write_b50_cache(user, data)
+    if provider is None or provider == getattr(user, provider_column(server).key):
+        await refresh_locked_cache(user, server, session)
 
 
 async def _refresh_metadata(
@@ -142,6 +133,7 @@ async def _refresh_user_charts_dxrating(
     aid: int,
     server: Server,
     chartids: Collection[ChartID],
+    provider: str | None = None,
     session: AsyncSession,
 ) -> None:
     """重算指定谱面成绩的 DXRating 并同步刷新用户分数缓存"""
@@ -170,7 +162,8 @@ async def _refresh_user_charts_dxrating(
                 tuple_(db.MaiChartAch.shortid, db.MaiChartAch.difficulty).in_(_chunk),
             )
         )
-        # _t0 = time.perf_counter()
+        if provider is not None:
+            stmt = stmt.where(db.MaiChartAch.provider == provider)
         mca_list.extend((await session.execute(stmt)).scalars().all())
     # logger.info(f"[PERF]     refresh query rows={len(mca_list)}: {time.perf_counter()-_t0:.3f}s")
 
@@ -188,6 +181,7 @@ async def _refresh_user_charts_dxrating(
     await _refresh_single_user_dxrating_cache(
         aid=aid,
         server=server,
+        provider=provider,
         session=session,
     )
     # logger.info(f"[PERF]     refresh b50 cache: {time.perf_counter()-_t0:.3f}s")

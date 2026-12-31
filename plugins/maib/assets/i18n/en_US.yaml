@@ -75,6 +75,12 @@ alias:
     failed:
       unknown: "Something went wrong while deleting the alias. Please try again later~"
 
+# provider
+provider:
+  help: "Use /maiprovider to list sources or /maiprovider CN|JP <source> to switch."
+  options: "{server} uses {current}. Available sources: {choices}"
+  saved: "Your default {server} score source is now {source}."
+
 # b50
 b50:
   help: |-
@@ -86,15 +92,15 @@ b50:
   target_not_found: "Lyra couldn't find a suitable query target...? Please contact the guardian to confirm"
   drawing: "Lyra is drawing the b50 image, please wait..."
   other_updated: "Lyra noticed that the queried target's Suiyu data has been updated and has updated it to the latest!"
-  no_jp_data: "You don't have JP server data yet! Please upload your scores via lyra-sync and try again!"
-  no_cn_data: "You don't have CN server data yet! Please upload your Suiyu scores and try again!"
+  no_jp_data: "No JP scores from {source} yet."
+  no_cn_data: "No CN scores from {source} yet."
 
 # sync
 sync:
   # 非中国地区当前版本有意隐藏「获取同步码」
   help: |-
     sytb
-        Forces synchronization of your current Suiyu score data. b50 generation will also try to synchronize it automatically
+        Sync your Diving-Fish scores. CN B50 also checks for updates when Diving-Fish is the default CN source.
   help_maisync: |-
     lyra-maisync
     Script installation link: https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js

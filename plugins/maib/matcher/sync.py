@@ -22,6 +22,7 @@ from nonebot.adapters.telegram import Bot as TGBot
 from nonebot.adapters.telegram.event import PrivateMessageEvent as TGPrivateMessageEvent
 
 from .. import config, utils, services, image_gen, network
+from ..utils.constants import DIVING_FISH_PROVIDER, LYRASYNC_PROVIDER
 from ..utils.models import MaiChartAch, Server
 from ..utils.report import AchUpdateReport
 from ..utils.sync import build_legacy_lyra_ach_list, parse_lyra_maisync_data
@@ -129,15 +130,17 @@ async def _upload_sy(aid: int, records: list[dict], achs: list[MaiChartAch], fai
     if not failed:
         sy_hash = await _build_sy_records_hash(records)
         if await services.achievement.check_diving_fish(aid=aid, hash=sy_hash):
-            return AchUpdateReport(server=Server.CN, provider="diving-fish")
+            return AchUpdateReport(server=Server.CN, provider=DIVING_FISH_PROVIDER)
     report = await services.achievement.update_achievements(
-        achs=achs, server=Server.CN, provider="diving-fish", aid=aid, diving_fish_hash=sy_hash
+        achs=achs, server=Server.CN, provider=DIVING_FISH_PROVIDER, aid=aid, diving_fish_hash=sy_hash
     )
     report.new_failed(failed)
     return report
 
 
 async def check_sync_cn(*, aid: int, ignore_cache_expire: bool = False) -> AchUpdateReport | None:
+    if await services.user.get_default_provider(aid=aid, server=Server.CN) != DIVING_FISH_PROVIDER:
+        return None
     if not ignore_cache_expire:
         check_at = await services.user.get_diving_fish_check_at(aid=aid)
         if datetime.now(timezone.utc) - check_at < timedelta(hours=config.DATA_PROVIDER_CACHE_EXPIRATION):
@@ -323,7 +326,8 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         # OneBotV11 文件消息解析
         try:
             onebotv11_file_seg = event.get_message()["file"][0]
-            onebotv11_file_id = cast(str, onebotv11_file_seg.data.get("file_id"))
+            onebotv11_file_id = onebotv11_file_seg.data.get("file_id")
+            assert type(onebotv11_file_id) is str
             file_name = onebotv11_file_seg.data.get("file", "")
         except (KeyError, IndexError):
             return
@@ -417,13 +421,13 @@ async def file_receiver_handled(bot: Bot, event: Event, matcher: Matcher, reply:
         )
 
         if not legacy_result.ach_list:
-            report = AchUpdateReport(server=Server.JP, provider="lyrasync-oto")
+            report = AchUpdateReport(server=Server.JP, provider=LYRASYNC_PROVIDER)
         else:
             try:
                 report = await services.achievement.update_achievements(
                     achs=legacy_result.ach_list,
                     server=Server.JP,
-                    provider="lyrasync-oto",
+                    provider=LYRASYNC_PROVIDER,
                     aid=aid
                 )
             except Exception as e:

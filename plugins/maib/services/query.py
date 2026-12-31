@@ -6,14 +6,14 @@ from nonebot_plugin_datastore import create_session as get_session
 
 from ..utils.enums import Server, ServerScope, SLevelSource
 from ..utils.models import ChartData, MaiData
-from ..utils.constants import DEFAULT_PROVIDER
-from .b50 import get_b50
+from .b50 import get_b50, get_merged_b50
 from . import _models as db
 from ._catalog import _single_server_filter, _multi_server_filter, _song_load_options
 
 
 __all__ = [
-    "get_b50",  # 从 b50 模块导出
+    "get_b50",
+    "get_merged_b50",
 
     "get_song_by_genre",
     "get_song_by_version",
@@ -28,7 +28,7 @@ def _chart_load_options(
     *,
     aid: Optional[int],
     scope: ServerScope,
-    provider: str,
+    provider: Optional[str],
 ) -> tuple:
     """MaiChart 主查询预加载选项（同时覆盖自身 achs 与 maidata.charts.achs）"""
     maidata_loader = selectinload(db.MaiChart.maidata)
@@ -39,7 +39,7 @@ def _chart_load_options(
             maidata_loader.selectinload(db.MaiData.aliases),
         )
     if scope == ServerScope.ALL:
-        ach_cond = _multi_server_filter(aid=aid)
+        ach_cond = _multi_server_filter(aid=aid, provider=provider)
     else:
         ach_cond = _single_server_filter(aid=aid, server=scope.to_server(), provider=provider)
     return (
@@ -135,7 +135,6 @@ def _level_stmt(
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
 ):
-    provider = provider or DEFAULT_PROVIDER[scope.to_server()]
     stmt = (
         select(db.MaiChart)
         .options(*_chart_load_options(aid=aid, scope=scope, provider=provider))

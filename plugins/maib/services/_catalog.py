@@ -4,7 +4,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import selectinload
 
 from ..utils.enums import Server, ServerScope
-from ..utils.constants import DEFAULT_PROVIDER
+from ._provider import default_provider_expr
 from . import _models as db
 
 
@@ -17,31 +17,19 @@ __all__ = [
 
 def _single_server_filter(*, aid: int, server: Server, provider: Optional[str]):
     """构建单服务器过滤条件"""
-    if provider is None:
-        selected_provider = DEFAULT_PROVIDER[server]
-    else:
-        selected_provider = provider
+    selected_provider = default_provider_expr(aid, server) if provider is None else provider
     return and_(
         db.MaiChartAch.aid == aid,
         db.MaiChartAch.server == server,
         db.MaiChartAch.provider == selected_provider,
     )
 
-def _multi_server_filter(*, aid: int):
-    """构建 ALL 服务器过滤条件"""
-    return and_(
-        db.MaiChartAch.aid == aid,
-        or_(
-            and_(
-                db.MaiChartAch.server == Server.JP,
-                db.MaiChartAch.provider == DEFAULT_PROVIDER[Server.JP],
-            ),
-            and_(
-                db.MaiChartAch.server == Server.CN,
-                db.MaiChartAch.provider == DEFAULT_PROVIDER[Server.CN],
-            ),
-        ),
-    )
+def _multi_server_filter(*, aid: int, provider: Optional[str]):
+    """双服各自解析目标用户的偏好，显式指定时对两服生效。"""
+    return or_(*(
+        _single_server_filter(aid=aid, server=server, provider=provider) for server in Server
+    ))
+
 
 def _song_load_options(
     *,
@@ -60,7 +48,7 @@ def _song_load_options(
     if scope == ServerScope.ALL:
         return (
             chart_loader.selectinload(
-                db.MaiChart.achs.and_(_multi_server_filter(aid=aid))
+                db.MaiChart.achs.and_(_multi_server_filter(aid=aid, provider=provider))
             ),
             selectinload(db.MaiData.aliases),
         )

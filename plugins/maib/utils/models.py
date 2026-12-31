@@ -497,6 +497,12 @@ class MaiUser:
     cn_update_at: datetime = DEFAULT_DATETIME
     cn_dxra_data: LMaiDXRatingData = field(default_factory=_empty_dxrating_data)
 
+    jp_default_provider: str = DEFAULT_PROVIDER[Server.JP]
+    cn_default_provider: str = DEFAULT_PROVIDER[Server.CN]
+
+    def get_default_provider(self, server: Server) -> str:
+        return {Server.JP: self.jp_default_provider, Server.CN: self.cn_default_provider}[server]
+
     @property
     def plate(self) -> tuple[int|None, int|None]:
         return self.plate_version, self.plate_code
@@ -561,9 +567,7 @@ class MaiUser:
 @dataclass
 class LMaiB50AllData:
     dxrating: LMaiDXRatingData
-    providers: dict[Server, str] = field(
-        default_factory=lambda: {server: DEFAULT_PROVIDER[server] for server in Server}
-    )
+    providers: dict[Server, str]  # 由调用方传入本次计算实际使用的分服来源
     special_tag: B50SpecialTag = B50SpecialTag.STANDARD
     b35: Sequence[ChartData] = field(default_factory=list)
     b15: Sequence[ChartData] = field(default_factory=list)
@@ -586,6 +590,16 @@ class LMaiB50LiteData(_LMaiB50DataBase):
 class LMaiB50Data(_LMaiB50DataBase):
     b35: Sequence[ChartData] = field(default_factory=list)
     b15: Sequence[ChartData] = field(default_factory=list)
+
+
+@dataclass
+class LMaiMergedB50Data:
+    server: Server
+    providers: tuple[str, ...]
+    current_version: int
+    dxrating: LMaiDXRatingData
+    b35: Sequence[ChartData]
+    b15: Sequence[ChartData]
 
 
 @dataclass

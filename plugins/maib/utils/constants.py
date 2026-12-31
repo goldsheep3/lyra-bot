@@ -8,6 +8,8 @@ __all__ = [
     "DEFAULT_DATETIME",
     "ASSETS_PATH",
     "DEFAULT_PROVIDER",
+    "LYRASYNC_PROVIDER",
+    "DIVING_FISH_PROVIDER",
     "UNKNOWN_PROVIDER",
 ]
 
@@ -21,10 +23,13 @@ PLUGIN_BASE_PATH = Path(__file__).parent.parent
 ASSETS_PATH = PLUGIN_BASE_PATH / "assets"
 
 
-# 各服务器历史默认成绩来源；成绩入库缺省 provider 时按此兜底
+LYRASYNC_PROVIDER = "lyrasync-oto"
+DIVING_FISH_PROVIDER = "diving-fish"
+
+# 新用户的初始查询偏好，导入时始终按协议指定来源。
 DEFAULT_PROVIDER: dict[Server, str] = {
-    Server.JP: "lyrasync-oto",
-    Server.CN: "diving-fish",
+    Server.JP: LYRASYNC_PROVIDER,
+    Server.CN: DIVING_FISH_PROVIDER,
 }
 
 # 无法确定来源时的兜底值（与 ORM 列默认保持一致）

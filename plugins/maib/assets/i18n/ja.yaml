@@ -77,6 +77,12 @@ alias:
     failed:
       unknown: "別名の削除中に不明なエラーが起きたから、少し待ってからもう一度試してね～"
 
+# provider
+provider:
+  help: "/maiprovider で一覧を表示し、/maiprovider CN|JP <取得元> で変更できます。"
+  options: "{server} の取得元は {current} です。候補は {choices} です。"
+  saved: "{server} の成績の取得元を {source} に変更しました。"
+
 # b50
 b50:
   help: |-
@@ -88,15 +94,15 @@ b50:
   target_not_found: "適切なクエリ対象が見つからなかったよ……？管理者に確認してね"
   drawing: "小梨が b50 画像を描画中だから、ちょっと待っててね……"
   other_updated: "クエリ対象のスコアデータが更新されていたから、最新版に更新しておいたよ！"
-  no_jp_data: "日本サーバーのデータがないよ！lyra-sync で成績をアップロードしてからもう一度試してね！"
-  no_cn_data: "中国サーバーのデータがないよ！水魚（Diving-Fish）に成績をアップロードしてからもう一度試してね！"
+  no_jp_data: "JP の {source} に成績がありません。"
+  no_cn_data: "CN の {source} に成績がありません。"
 
 # sync
 sync:
   # NOTE: 中国以外の地域向けの現行バージョンでは、「获取同步码」を意図的に非表示にしています
   help: |-
     sytb
-        現在のユーザーのスコアデータを強制同期する（b50 画像の生成時にも自動で同期を試みる）
+        水魚の成績を同期します。中国版の取得元が水魚の場合は、中国版 B50 の生成時にも同期を試みます。
   help_maisync: |-
     lyra-maisync
     スクリプトのインストールリンク：https://github.com/goldsheep3/lyra-bot/raw/refs/heads/maib/plugins/maib/sync/lyra-maisync.user.js

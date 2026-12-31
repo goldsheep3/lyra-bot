@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from ..utils.models import MaiChartAch, MaiRecord, Server, ChartID, AchKey
 from ..utils.report import AchUpdateReport
 from ..utils.sync import build_records
-from ..utils.constants import DEFAULT_PROVIDER, UNKNOWN_PROVIDER
+from ..utils.constants import LYRASYNC_PROVIDER, DIVING_FISH_PROVIDER
+from ._provider import validate_provider
 from ._refresh import _refresh_user_charts_dxrating, _chunked
 from ._record import _persist_records, update_records
 from .user import _get_maiuser, _get_or_create
@@ -137,7 +138,7 @@ async def _update_achievements(
     save_snapshots: bool = False,
 ) -> AchUpdateReport:
     # _t_all = time.perf_counter()
-    provider = provider or DEFAULT_PROVIDER.get(server, UNKNOWN_PROVIDER)
+    validate_provider(provider)
     report = AchUpdateReport(server=server, provider=provider)
 
     # _t0 = time.perf_counter()
@@ -226,6 +227,7 @@ async def _update_achievements(
         aid=aid,
         server=server,
         chartids=affected_chartids,
+        provider=provider,
         session=session
     )
     # logger.info(f"[PERF]   _refresh_user_charts_dxrating: {time.perf_counter()-_t0:.3f}s")
@@ -280,7 +282,7 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             save_snapshots=True,
         )
         # logger.info(f"[PERF] update_achievements _update_achievements: {time.perf_counter()-_t0:.3f}s")
-        if server == Server.CN and provider == "diving-fish" and diving_fish_hash is not None and not report.has_unexpected:
+        if server == Server.CN and provider == DIVING_FISH_PROVIDER and diving_fish_hash is not None and not report.has_unexpected:
             await _set_last_diving_fish_hash(aid=aid, hash=diving_fish_hash, checked_at=submitted_at, session=session)
         # _t0 = time.perf_counter()
         await session.commit()
@@ -378,7 +380,7 @@ async def ingest_records(file_data: Sequence[object], *, aid: int) -> AchUpdateR
         report = await _update_achievements_from_records(
             chartids=result["affected_chartids"],
             server=Server.JP,
-            provider=DEFAULT_PROVIDER[Server.JP],
+            provider=LYRASYNC_PROVIDER,
             aid=aid,
             session=session,
             submitted_at=submitted_at,

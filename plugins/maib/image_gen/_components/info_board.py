@@ -219,7 +219,7 @@ class MaiChartInfoBoard:
             
             drawer.text(x_margin*2 + font_h, font_h*2.4, text=f"Update: {maiuser.get_formated_time(server)}",
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
-            drawer.text(x_margin*2 + font_h, font_h*3.4, text=f"Provider: {'otogame' if server == Server.JP else 'diving-fish'}",
+            drawer.text(x_margin*2 + font_h, font_h*3.4, text=f"Provider: {maiuser.get_default_provider(server)}",
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
         # drawer.text(0, 0, text=content, tds=TextDrawStyle(
         #     fill=WHITE, anchor='la', font=FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(font_size))
