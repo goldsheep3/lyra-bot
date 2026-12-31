@@ -177,7 +177,7 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
             )
             header = MiniBoxBadge.empty()
             if level:
-                with UserHeaderBadge.fliter(f"{constant:.1f}", label="CONST") as badge:
+                with UserHeaderBadge.filter(f"{constant:.1f}", label="CONST") as badge:
                     offset = ((header.width - badge.width) // 2, (header.height - badge.height) // 2)
                     header.alpha_composite(badge, offset)
             sections.append(GridSection(images, len(charts), first_img=header))

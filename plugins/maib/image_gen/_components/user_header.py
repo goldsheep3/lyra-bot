@@ -51,10 +51,10 @@ class UserHeaderBadge:
         return img
     
     @classmethod
-    def fliter(cls, value: str, ms: MS = MS(), *, label: str = "LEVEL") -> Image.Image:
-        """绘制等级筛选框，沿用素材名 fliter。"""
+    def filter(cls, value: str, ms: MS = MS(), *, label: str = "LEVEL") -> Image.Image:
+        """绘制等级筛选框。"""
         size = ms.xy(cls.dxrating_width, cls.dxrating_height)
-        frame = ImageManager.background("fliter.png", size=size)
+        frame = ImageManager.background("filter.png", size=size)
         img = frame.copy() if frame is not None else Image.new("RGBA", size, TRANSPARENT)
         drawer = Drawer(img, ms=ms)
         if frame is None:
@@ -134,7 +134,7 @@ class UserHeaderBadge:
 
         if level_filter:
             label = "CONST" if "." in level_filter else "LEVEL"
-            with cls.fliter(level_filter, ms=ms, label=label) as badge:
+            with cls.filter(level_filter, ms=ms, label=label) as badge:
                 img.alpha_composite(badge, ms.xy(128, 2.5))
 
         # Username
