@@ -45,9 +45,8 @@ class AchievementBadge:
     @classmethod
     def _box(cls, achievement: Achievement | None, difficulty: DIFFICULTY_TYPE | None = None,
              buddy: bool = False, ms: MS = MS(), is_cn_all: bool = False) -> Image.Image:
-        achievement = achievement if achievement is not None else 0
-        style = get_rate_style(achievement, buddy=buddy)
-        content = (style.content.replace('0', 'O') if achievement else "--.----%").rjust(9)
+        style = get_rate_style(achievement if achievement is not None else 0, buddy=buddy)
+        content = (style.content.replace('0', 'O') if achievement is not None else "--.----%").rjust(9)
 
         img = cls._base(difficulty, ms=ms, is_cn_all=is_cn_all).copy()
         drawer = Drawer(img, ms=ms)
@@ -77,12 +76,7 @@ class AchievementBadge:
     def achievement(cls, achievement: Achievement | None, difficulty: DIFFICULTY_TYPE | None = None,
                     buddy: bool = False, ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         """获取达成率组件图像"""
-        if achievement is None:
+        if achievement is None or not -99_9999 <= achievement <= 999_9999:
+            # 位置不够显示，显示为 "--.----%"
             return cls.invalid(difficulty=difficulty, ms=ms, ui_code=ui_code)
-
-        if achievement >= 10000000 or achievement <= -1000000:
-            # 不合法的显示范围，显示为 `--.----%`
-            return cls.invalid(difficulty=difficulty, ms=ms, ui_code=ui_code)
-
-        # 合法显示，生成图片
         return cls._achievement(achievement, difficulty=difficulty, buddy=buddy, ms=ms, ui_code=ui_code)

@@ -103,28 +103,21 @@ class MiniBoxBadge:
         if not chart:
             return cls.empty(ms=ms)
         ach = chart.get_ach(server=server)
+        has_ach = ach is not None
 
         img = cls.base(maidata=maidata, difficulty=difficulty, ms=ms, ui_code=ui_code)
+        ms0_8 = MS(ms*0.8)
         
         # Achievement
-        achievement = ach.achievement
-        # rate_style = get_rate_style(achievement, buddy=False)
-        # drawer.text(
-        #     cls.cover_size + 1, cls.linebar_y + cls.linebar_height + 0.5,
-        #     text=rate_style.content.replace('0', 'O'), tds=AchievementBadge.tds(
-        #         rate_style, font=FontManager.font(FontCode.JBMono_ExtraBold, ms.x(8)), scale=0.7).new(anchor='la')
-        # )
+        achievement = ach.achievement if has_ach else None
         achievement_img = AchievementBadge.achievement(achievement, difficulty, buddy=maidata.buddy, 
-                                                       ms=MS(ms*0.8), ui_code=ui_code)
+                                                       ms=ms0_8, ui_code=ui_code)
         img.paste(achievement_img, ms.xy(cls.cover_size + 1, cls.linebar_y + cls.linebar_height + 1.5), achievement_img)
 
         # FC / FS
-        fc = EvaluateBadge.combo(ach.combo, mini=False, ms=MS(ms*0.8), ui_code=ui_code)
-        fs = EvaluateBadge.sync(ach.sync, mini=False, ms=MS(ms*0.8), ui_code=ui_code)
+        fc = EvaluateBadge.combo(ach.combo if has_ach else 0, mini=False, ms=ms0_8, ui_code=ui_code)
+        fs = EvaluateBadge.sync(ach.sync if has_ach else 0, mini=False, ms=ms0_8, ui_code=ui_code)
         img.paste(fc, ms.xy(cls.cover_size + 1, cls.evaluate_height), fc)
         img.paste(fs, ms.xy(cls.cover_size + 27, cls.evaluate_height), fs)
 
-        return Drawer.masked(
-            img,
-            radius=2.5, ms=ms
-        )
+        return Drawer.masked(img, radius=2.5, ms=ms)

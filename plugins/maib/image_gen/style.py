@@ -237,7 +237,7 @@ def get_cabinet_style(cabinet: CABINET_TYPE, is_cn: bool) -> CabinetStyle:
     )
 
 
-def get_dxscore_style(dxscore: int, max_dxscore: int, is_jp: bool = True, is_cn: bool = False) -> DXScoreStyle:
+def get_dxscore_style(dxscore: int | None, max_dxscore: int, is_jp: bool = True, is_cn: bool = False) -> DXScoreStyle:
     """获取 DX 分数风格信息"""
     # title
     if is_jp:
@@ -248,10 +248,10 @@ def get_dxscore_style(dxscore: int, max_dxscore: int, is_jp: bool = True, is_cn:
         title = "DXSCORE"
     
     # content
-    content = f"{dxscore}/{max_dxscore}"
+    content = f"{dxscore if dxscore is not None else '--'}/{max_dxscore}"
     
     # star
-    star_count = get_dxscore_star_count(dxscore, max_dxscore)
+    star_count = get_dxscore_star_count(dxscore, max_dxscore) if dxscore is not None else 0
     star_color = DXSCORE_STYLE.get(star_count, DXSCORE_STYLE[0])
 
     return DXScoreStyle(

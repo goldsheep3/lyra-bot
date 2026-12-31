@@ -229,20 +229,9 @@ class MaiChart:
             return "N/A"
         return f"{int(level)}+" if (level - int(level)) * 10 >= plus else f"{level}"
 
-    def get_ach(self, server: Server = Server.JP) -> MaiChartAch:
-        """返回该谱面在指定服务器的成绩数据"""
-        ach = self._achs.get(server, None)
-        if ach is None:
-            # 如果不存在成就数据，返回一个标记为未游玩的 MaiChartAch 对象
-            ach = MaiChartAch(
-                shortid=self.shortid,
-                difficulty=self.difficulty,
-                server=server,
-                provider='unknown',
-                aid=None,
-                achievement=-1_000_000,
-            )
-        return ach
+    def get_ach(self, server: Server = Server.JP) -> MaiChartAch | None:
+        """返回该服已加载的成绩，未游玩或未加载时返回 None。"""
+        return self._achs.get(server)
 
     def set_ach(self, ach: MaiChartAch):
         """设置该谱面在指定服务器的成绩数据"""
@@ -262,12 +251,14 @@ class MaiChart:
         """根据成就率和定数计算 DX Rating"""
         if achievement is None:
             ach_obj = self.get_ach(server)
+            if ach_obj is None:
+                return 0
             achievement = ach_obj.achievement
             combo = ach_obj.combo
         else:
             combo = combo if combo is not None else 0
-        level: float = getattr(self, SLevelSource.from_server(server).lv_field, -1)
-        if level < 0:
+        level = getattr(self, SLevelSource.from_server(server).lv_field, None)
+        if level is None or level < 0:
             level = self.lv_jp  # fallback
         return get_dxrating(achievement=achievement, level=level, ap_bonus=ap_bonus, combo=combo)
 

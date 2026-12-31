@@ -91,7 +91,11 @@ async def check(sessions):
     assert await user.get_default_provider(aid=1, server=cn) == "lxns"
     empty = await user.set_default_provider(aid=1, server=cn, provider="empty")
     assert empty.cn_dxra_data["total"] == 0 and empty.jp_dxra_data["total"] == 100
-    assert (await catalog.get_maidata(1, aid=1)).get_chart(2).get_ach(cn).aid is None
+    unplayed = await catalog.get_maidata(1, aid=1, scope=ServerScope.ALL)
+    chart = unplayed.get_chart(2)
+    assert chart.get_ach(cn) is None and chart.get_ach(jp) is not None
+    assert chart.get_dxrating(cn) == 0
+    assert not (await b50.get_b50(aid=1, server=cn)).b35
     restored = await user.set_default_provider(aid=1, server=cn, provider="diving-fish")
     assert restored.cn_dxra_data["total"] > 120
     await user.set_default_provider(aid=1, server=jp, provider="empty")
@@ -116,6 +120,50 @@ async def check(sessions):
     async with sessions() as session:
         assert await session.scalar(sa.select(sa.func.count()).select_from(db.MaiChartAch)) == 4
 
+    # A persisted zero must stay distinguishable from an absent score.
+    await achievement.update_achievements(
+        aid=1, server=cn, provider="empty",
+        achs=[MaiChartAch(aid=1, shortid=1, difficulty=2, server=cn, provider="empty", achievement=0)],
+    )
+    zero_song = await catalog.get_maidata(1, aid=1, scope=ServerScope.ALL, provider="empty")
+    zero_chart = zero_song.get_chart(2)
+    zero_score = zero_chart.get_ach(cn)
+    assert zero_score is not None and zero_score.achievement == 0
+    assert zero_chart.get_ach(jp) is None and zero_chart.get_dxrating(cn) == 0
+    board = await b50.get_b50(aid=1, server=cn, provider="empty")
+    assert len(board.b35) == 1 and board.dxrating["total"] == 0
+    assert len(await query.get_chart_by_achievement_range(0, 0, cn, aid=1, provider="empty")) == 1
+    check_score_images(unplayed, zero_song, cn)
+
+
+def check_score_images(unplayed, zero_song, server):
+    from offline_maib.image_gen._components import AchievementBadge, ChartBoxBadge, MiniBoxBadge
+    from offline_maib.image_gen.style import get_dxscore_style
+    from offline_maib.utils.enums import Server
+
+    assert get_dxscore_style(None, 300).content == "--/300"
+    assert get_dxscore_style(0, 300).content == "0/300"
+    assert AchievementBadge.achievement(None, 2).tobytes() != AchievementBadge.achievement(0, 2).tobytes()
+
+    def render(song):
+        chart = song.get_chart(2)
+        return (
+            ChartBoxBadge.box(chart, song.cabinet, server, plus=False).tobytes(),
+            MiniBoxBadge.box(song, 2, server).tobytes(),
+        )
+
+    missing = render(unplayed)
+    zero = render(zero_song)
+    assert all(a != b for a, b in zip(missing, zero, strict=True))
+    # Missing CN levels must not cause the JP score to appear on a CN card.
+    chart = unplayed.get_chart(2)
+    chart.lv_cn = None
+    before = render(unplayed)
+    jp_score = chart.get_ach(Server.JP)
+    assert jp_score is not None
+    jp_score.achievement = 1_005_000
+    assert render(unplayed) == before
+
 
 async def main():
     root = Path(__file__).resolve().parents[1] / "plugins" / "maib"
@@ -124,7 +172,7 @@ async def main():
     # Skip plugin registration and replace only the bot's storage adapters.
     package = ModuleType("offline_maib")
     package.__path__ = [str(root)]
-    package.config = SimpleNamespace()
+    package.config = SimpleNamespace(CHART_DATA_DIR=None)
     services = ModuleType("offline_maib.services")
     services.__path__ = [str(root / "services")]
     sys.modules.update({

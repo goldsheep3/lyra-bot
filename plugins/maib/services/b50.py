@@ -162,6 +162,8 @@ async def get_merged_b50(*, aid: int, server: Server, providers: Sequence[str]) 
         chart = item.maidata.get_chart(item.difficulty)
         assert chart is not None
         score = chart.get_ach(server)
+        if score is None:
+            raise ValueError("B50 entry missing its selected score")
         return -item.dxrating, -score.achievement, score.id
 
     def best(items: list[ChartData], limit: int):

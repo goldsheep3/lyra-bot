@@ -29,7 +29,7 @@ class DXScoreBadge:
             return cls._width, cls._height
 
     @classmethod
-    def _dxscore_badge_mini(cls, dxscore: int, max_dxscore: int, ms: MS = MS(),
+    def _dxscore_badge_mini(cls, dxscore: int | None, max_dxscore: int, ms: MS = MS(),
                             is_jp: bool = True, is_cn: bool = False) -> Image.Image:
         style = get_dxscore_style(dxscore, max_dxscore, is_jp=is_jp, is_cn=is_cn)
         width, height = cls._size(lite=True)
@@ -52,7 +52,7 @@ class DXScoreBadge:
         return img
 
     @classmethod
-    def _dxscore_badge(cls, dxscore: int, max_dxscore: int, ms: MS = MS(),
+    def _dxscore_badge(cls, dxscore: int | None, max_dxscore: int, ms: MS = MS(),
                        is_jp: bool = True, is_cn: bool = False) -> Image.Image:
         style = get_dxscore_style(dxscore, max_dxscore, is_jp=is_jp, is_cn=is_cn)
         width, height = cls._size(lite=False)
@@ -74,7 +74,7 @@ class DXScoreBadge:
         return img
 
     @classmethod
-    def dxscore_badge(cls, dxscore: int, max_dxscore: int, lite: bool = False,
+    def dxscore_badge(cls, dxscore: int | None, max_dxscore: int, lite: bool = False,
                       ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
         """获取 DX 分数组件图像"""
         is_jp = ui_code.is_jp

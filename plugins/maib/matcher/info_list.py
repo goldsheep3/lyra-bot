@@ -157,7 +157,8 @@ async def scorelist_handled(bot: Bot, event: Event, matcher: Matcher, groups: di
                 lv = getattr(chart, lv_field)
                 if lv is None or lv < 0:
                     continue
-                entry = ChartData(song, diff, chart.get_ach(server).dxrating_cache)
+                ach = chart.get_ach(server)
+                entry = ChartData(song, diff, ach.dxrating_cache if ach is not None else 0)
                 grouped.setdefault(round(lv, 1), []).append(entry)
             if grouped:
                 chart_maps.append(dict(sorted(grouped.items(), reverse=True)))
