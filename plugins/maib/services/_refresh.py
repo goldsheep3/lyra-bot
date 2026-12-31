@@ -11,16 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import _models as db
 from ._b50_cache import _lock_b50_cache_user, refresh_locked_cache
+from ._batch import _chunked
 from ._provider import provider_column
 from nonebot import logger
-
-
-_CHARTID_CHUNK_SIZE = 200
-
-
-def _chunked(items, size: int = _CHARTID_CHUNK_SIZE) -> list[list]:
-    seq = list(items)
-    return [seq[i:i + size] for i in range(0, len(seq), size)]
 
 
 def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:

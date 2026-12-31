@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from nonebot_plugin_datastore import create_session as get_session
 
 from . import _models as db
-from . import user
+from ._user import _get_or_create
 
 
 PAIRING_CODE_PREFIX = "maisync3:"
@@ -174,7 +174,7 @@ async def create_pairing_code(*, aid: int, expire_seconds: int = 300) -> Pairing
     ttl_seconds = max(60, min(expire_seconds, 600))
     
     async with get_session() as session:
-        await user._get_or_create(aid=aid, session=session)
+        await _get_or_create(aid=aid, session=session)
 
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=ttl_seconds)

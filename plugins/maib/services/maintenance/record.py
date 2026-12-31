@@ -8,8 +8,8 @@ from ...utils.enums import Server
 from ...utils.models import ChartID
 from .. import _models as db
 from .._record import MaiDataTitleKey, _load_unique_shortids
-from ..achievement import _update_achievements_from_records
-from .._refresh import _chunked
+from .._achievement import _update_achievements_from_records
+from .._batch import _chunked
 
 
 async def _backfill_record_shortids(

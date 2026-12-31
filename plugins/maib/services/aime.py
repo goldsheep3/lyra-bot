@@ -7,7 +7,7 @@ from nonebot_plugin_datastore import create_session as get_session
 from nonebot_plugin_locales import find_user_id
 
 from . import _models as db
-from .user import _get_or_create
+from ._user import _get_or_create
 
 
 class AimeError(Exception):

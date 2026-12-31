@@ -4,7 +4,7 @@ from typing import Collection, Iterator, Sequence, TypedDict, NamedTuple, Litera
 
 from ..utils.models import ChartID, MaiRecord
 from . import _models as db
-from .catalog import _search_maidata_list
+from ._catalog import _search_maidata_list
 from ._config import INSERT_CHUNK_SIZE, UPDATE_CHUNK_SIZE
 from nonebot import logger
 

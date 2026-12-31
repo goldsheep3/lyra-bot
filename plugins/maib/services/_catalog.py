@@ -1,6 +1,7 @@
-from typing import Optional
+from typing import Literal, NamedTuple, Optional, Sequence
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..utils.enums import Server, ServerScope
@@ -9,6 +10,7 @@ from . import _models as db
 
 
 __all__ = [
+    "_search_maidata_list",
     "_single_server_filter",
     "_multi_server_filter",
     "_song_load_options",
@@ -59,3 +61,23 @@ def _song_load_options(
             ),
             selectinload(db.MaiData.aliases),
         )
+
+
+class MaiDataIDTuple(NamedTuple):
+    shortid: int
+    title: str
+    cabinet: Literal['SD', 'DX']
+
+
+async def _search_maidata_list(titles: Sequence[str], *, session: AsyncSession) -> Sequence[MaiDataIDTuple]:
+    if not titles:
+        return []
+    stmt = (
+        select(db.MaiData.shortid, db.MaiData.title, db.MaiData.cabinet)
+        .where(db.MaiData.title.in_({title for title in titles}))
+    )
+    result = await session.execute(stmt)
+    return [
+        MaiDataIDTuple(shortid, title, cabinet)
+        for shortid, title, cabinet in result.fetchall()
+    ]
