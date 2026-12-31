@@ -41,9 +41,6 @@ class B50BoxBadge(MiniBoxBadge):
         text = f"b{past_last}#{index:<2}   {level:>4.1f} -> {dxrating:>3}"
         
         style = get_difficulty_style(difficulty, is_cn_all=ui_code.is_cn_all)
-        # tds = DifficultyBadge.tds(style=style, font=FontManager.font(FontCode.JBMono_Medium, size=ms.x(2.8)), scale=0.6).new(
-        #     fill=style.level_text, shadow_width=0.5, shadow=style.title_bg
-        # )
         tds = TextDrawStyle(
             fill=style.frame, font=FontManager.font(FontCode.MiSans_Heavy, size=ms.x(2.5)), anchor='ls',
             shadow_width=0.4, shadow=WHITE

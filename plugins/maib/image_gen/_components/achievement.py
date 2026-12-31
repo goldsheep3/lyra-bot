@@ -57,11 +57,6 @@ class AchievementBadge:
         return img
 
     @classmethod
-    def _achievement(cls, achievement: Achievement, difficulty: DIFFICULTY_TYPE | None = None,
-                    buddy: bool = False, ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
-        return cls._box(achievement, difficulty=difficulty, buddy=buddy, ms=ms, is_cn_all=ui_code.is_cn_all)
-
-    @classmethod
     @lru_cache(maxsize=4)
     def _invalid(cls, difficulty: DIFFICULTY_TYPE | None = None,
                                ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
@@ -70,7 +65,7 @@ class AchievementBadge:
     @classmethod
     def invalid(cls, difficulty: DIFFICULTY_TYPE | None = None,
                               ms: MS = MS(), ui_code: UICode = UICode.JP) -> Image.Image:
-        return cls._box(None, difficulty=difficulty, buddy=False, ms=ms, is_cn_all=ui_code.is_cn_all).copy()
+        return cls._invalid(difficulty=difficulty, ms=ms, ui_code=ui_code).copy()
 
     @classmethod
     def achievement(cls, achievement: Achievement | None, difficulty: DIFFICULTY_TYPE | None = None,
@@ -79,4 +74,4 @@ class AchievementBadge:
         if achievement is None or not -99_9999 <= achievement <= 999_9999:
             # 位置不够显示，显示为 "--.----%"
             return cls.invalid(difficulty=difficulty, ms=ms, ui_code=ui_code)
-        return cls._achievement(achievement, difficulty=difficulty, buddy=buddy, ms=ms, ui_code=ui_code)
+        return cls._box(achievement, difficulty=difficulty, buddy=buddy, ms=ms, is_cn_all=ui_code.is_cn_all)

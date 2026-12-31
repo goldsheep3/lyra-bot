@@ -14,7 +14,7 @@ __all__ = [
 ]
 
 
-# 默认时区常量（时间戳=0的时刻）
+# 尚未更新时使用的历史默认时间（UTC）
 DEFAULT_DATETIME = datetime(1970, 11, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 # 插件本体路径
@@ -32,5 +32,5 @@ DEFAULT_PROVIDER: dict[Server, str] = {
     Server.CN: DIVING_FISH_PROVIDER,
 }
 
-# 无法确定来源时的兜底值（与 ORM 列默认保持一致）
+# 成绩和历史记录的未知来源
 UNKNOWN_PROVIDER = "unknown"

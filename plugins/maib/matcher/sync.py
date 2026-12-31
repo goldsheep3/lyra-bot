@@ -3,7 +3,7 @@ import hashlib
 import httpx
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional, Any, cast
+from typing import Optional, Any
 
 import aiofiles
 import orjson

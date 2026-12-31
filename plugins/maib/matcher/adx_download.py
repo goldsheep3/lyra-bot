@@ -11,18 +11,17 @@ from nonebot.adapters import Bot, Event
 
 # -- platform adapter --
 from nonebot.adapters.onebot.v11 import (Bot as OneBotV11Bot,
-                                         Event as OneBotV11Event,
                                          MessageEvent as OneBotV11MessageEvent,
                                          GroupMessageEvent as OneBotV11GroupMessageEvent,
                                          PrivateMessageEvent as OneBotV11PrivateMessageEvent,
                                          GroupUploadNoticeEvent as OneBotV11GroupUploadNoticeEvent)
 from nonebot.adapters.onebot.v11.exception import NetworkError
 
-from nonebot.adapters.telegram import Bot as TGBot, Event as TGEvent
+from nonebot.adapters.telegram import Bot as TGBot
 from nonebot.adapters.telegram.event import MessageEvent as TGMessageEvent
 
 from . import rule_is_group, rule_is_self
-from .. import services, utils
+from .. import services
 from ..utils import file_api, MaiData
 from . import Reply, reply
 

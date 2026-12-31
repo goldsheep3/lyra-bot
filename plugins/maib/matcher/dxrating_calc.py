@@ -5,8 +5,6 @@ from nonebot import on_regex
 from nonebot.params import RegexDict
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Event
-from nonebot.adapters.onebot.v11 import Event as OneBotV11Event
-from nonebot.adapters.telegram import Event as TGEvent
 
 from .. import services
 from ..utils import get_dxrating

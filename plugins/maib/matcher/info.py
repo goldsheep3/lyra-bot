@@ -89,8 +89,6 @@ async def mai_what_song_handled(bot: Bot, event: Event, matcher: Matcher, groups
         await matcher.finish(str(exc) or await reply("info.found_none", keyword=keyword))
         return
     
-    # 过滤宴会场 (shortid >= 100000)
-    # mdt_list = [mdt for mdt in mdt_list if mdt.shortid < 100000]
     if not mdt_list:
         await matcher.finish(await reply("info.found_none", keyword=keyword))
         return

@@ -43,10 +43,8 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
         aid: 成绩所属用户的 AID。
         diving_fish_hash: 可选的 DivingFish 数据哈希，用于更新缓存。
     """
-    # _t_all = time.perf_counter()
     submitted_at = datetime.now(timezone.utc)
     async with get_session() as session:
-        # _t0 = time.perf_counter()
         report = await _update_achievements(
             server=server,
             provider=provider,
@@ -56,14 +54,10 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             submitted_at=submitted_at,
             save_snapshots=True,
         )
-        # logger.info(f"[PERF] update_achievements _update_achievements: {time.perf_counter()-_t0:.3f}s")
         if server == Server.CN and provider == DIVING_FISH_PROVIDER and diving_fish_hash is not None and not report.has_unexpected:
             await _set_last_diving_fish_hash(aid=aid, hash=diving_fish_hash, checked_at=submitted_at, session=session)
-        # _t0 = time.perf_counter()
         await session.commit()
-        # logger.info(f"[PERF] update_achievements commit: {time.perf_counter()-_t0:.3f}s")
 
-    # logger.info(f"[PERF] update_achievements TOTAL: {time.perf_counter()-_t_all:.3f}s")
     return report
 
 

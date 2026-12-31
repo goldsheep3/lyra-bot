@@ -7,7 +7,7 @@ DX分数组件
 from PIL import Image
 
 from ...utils.enums import UICode
-from ..color import TRANSPARENT, BLACK
+from ..color import TRANSPARENT
 from ..utils import MS, FontCode, FontManager
 from .base import TextDrawStyle, Drawer
 from ..style import get_dxscore_style

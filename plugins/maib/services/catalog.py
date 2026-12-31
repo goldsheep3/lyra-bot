@@ -35,6 +35,7 @@ def _song_to_utils(
             break
     return maidata
 
+
 async def _get_maidata(
     shortid: int,
     *,
@@ -95,8 +96,7 @@ async def _search_query(
         .where(filters)
         .distinct()
     )
-    songs = list((await session.execute(statement)).scalars().all())
-    return songs
+    return list((await session.execute(statement)).scalars().all())
 
 
 async def _search_maidata(
@@ -112,56 +112,17 @@ async def _search_maidata(
     if mode not in {"smart", "title", "name", "blur"}:
         raise KeyError(f"Unknown mode: {mode}")
 
-    query_mode: Literal["title", "name", "blur"]
-    if mode == "smart":
+    # 智能搜索优先精确匹配标题或别名，无结果时才做模糊搜索。
+    query_mode: Literal["title", "name", "blur"] = "name" if mode == "smart" else mode
+    songs = await _search_query(
+        session, keyword, query_mode, aid=aid, scope=scope, provider=provider,
+    )
+    if mode == "smart" and not songs:
         songs = await _search_query(
-            session,
-            keyword,
-            "name",
-            aid=aid,
-            scope=scope,
-            provider=provider,
+            session, keyword, "blur", aid=aid, scope=scope, provider=provider,
         )
-        if songs:
-            query_mode = "name"
-        else:
-            query_mode = "blur"
-            songs = await _search_query(
-                session,
-                keyword,
-                query_mode,
-                aid=aid,
-                scope=scope,
-                provider=provider,
-            )
-    else:
-        query_mode = mode
-        songs = await _search_query(
-            session,
-            keyword,
-            query_mode,
-            aid=aid,
-            scope=scope,
-            provider=provider,
-        )
-        
     return [_song_to_utils(song, aid=aid, keyword=keyword) for song in songs]
 
-
-async def _search_maidata_wothout_ach(
-    keyword: str,
-    *,
-    mode: SearchMode,
-    session: AsyncSession,
-) -> list[MaiData]:
-    return await _search_maidata(
-        keyword,
-        aid=None,
-        scope=ServerScope.CN,
-        provider=None,
-        mode=mode,
-        session=session,
-    )
 
 # ====== Public API ======
 
@@ -202,7 +163,7 @@ async def search_maidata(
     aid: Optional[int] = None,
     scope: ServerScope = ServerScope.CN,
     provider: Optional[str] = None,
-    mode: Literal["smart", "title", "name", "blur"] = "smart"
+    mode: SearchMode = "smart"
 ) -> Sequence[MaiData]:
     """搜索乐曲信息。
 

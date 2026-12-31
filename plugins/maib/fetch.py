@@ -3,9 +3,9 @@ import re
 import time
 import orjson
 import zipfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar, overload, Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from nonebot import logger
 from nonebot_plugin_localstore import get_plugin_data_dir, get_plugin_cache_dir

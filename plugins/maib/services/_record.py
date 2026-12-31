@@ -1,4 +1,3 @@
-import time
 from itertools import islice
 from typing import Collection, Iterator, Sequence, TypedDict, NamedTuple, Literal
 
@@ -6,7 +5,6 @@ from ..utils.models import ChartID, MaiRecord
 from . import _models as db
 from ._catalog import _search_maidata_list
 from ._config import INSERT_CHUNK_SIZE, UPDATE_CHUNK_SIZE
-from nonebot import logger
 
 from sqlalchemy import select, update, case, Table
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,12 +62,9 @@ async def update_records(*, records: Sequence[MaiRecord], aid: int, session: Asy
     if not records:
         return RecordUpdateResult(affected_chartids=set(), unmatched=set())
     result = RecordUpdateResult(affected_chartids=set(), unmatched=set())
-    # _t0 = time.perf_counter()
     titles = {record.title for record in records}
     shortid_map = await _load_unique_shortids(titles, session=session)
-    # logger.info(f"[PERF]       _load_unique_shortids titles={len(titles)}: {time.perf_counter()-_t0:.3f}s")
 
-    # _t0 = time.perf_counter()
     for record in records:
         if record.aid != aid:
             raise ValueError("Mixed record ownership")
@@ -81,10 +76,7 @@ async def update_records(*, records: Sequence[MaiRecord], aid: int, session: Asy
         else:
             record.shortid = shortid
             result["affected_chartids"].add(ChartID(shortid, record.difficulty))
-    # logger.info(f"[PERF]       map loop n={len(records)}: {time.perf_counter()-_t0:.3f}s")
-    # _t0 = time.perf_counter()
     await _persist_records(records, session=session)
-    # logger.info(f"[PERF]       _persist_records(records n={len(records)}): {time.perf_counter()-_t0:.3f}s")
     return result
 
 
@@ -103,16 +95,13 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
 
     if native_insert is not None:
         rows = [_new_record_dict(record) for record in records]
-        # _t0 = time.perf_counter()
         for start in range(0, len(rows), INSERT_CHUNK_SIZE):
             stmt = native_insert(db.MaiRecord).values(rows[start:start + INSERT_CHUNK_SIZE])
             await session.execute(stmt.on_conflict_do_nothing(index_elements=[db.MaiRecord.hash]))
-        # logger.info(f"[PERF]         persist insert n={len(rows)}: {time.perf_counter()-_t0:.3f}s")
         backfill_map = {
             row["hash"]: row["shortid"] for row in rows if row["shortid"] is not None
         }
         if backfill_map:
-            # _t0 = time.perf_counter()
             table = db.MaiRecord.__table__
             assert isinstance(table, Table)
             for chunk in _chunk_dict(backfill_map, UPDATE_CHUNK_SIZE):
@@ -128,7 +117,6 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
                     )
                     .values(shortid=shortid_case)
                 )
-            # logger.info(f"[PERF]         persist backfill n={len(backfill_map)}: {time.perf_counter()-_t0:.3f}s")
     else:
         for record in records:
             stmt = select(db.MaiRecord).where(
@@ -139,4 +127,3 @@ async def _persist_records(records: Sequence[MaiRecord], *, session: AsyncSessio
                 session.add(db.MaiRecord(**_new_record_dict(record)))
             elif existing.shortid is None and record.shortid is not None:
                 existing.shortid = record.shortid
-

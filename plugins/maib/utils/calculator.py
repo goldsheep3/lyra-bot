@@ -1,5 +1,4 @@
 """utils/calculator.py DXRating 和 DXScore 计算模块"""
-from .type import Achievement
 
 
 __all__ = [

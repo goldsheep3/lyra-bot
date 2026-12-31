@@ -1,4 +1,4 @@
-"""services/models.py 数据库模型定义"""
+"""services/_models.py 数据库模型定义"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped as M, mapped_column as col, relationship, validates
 
 from .. import utils
-from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
+from ..utils.constants import DEFAULT_DATETIME, DEFAULT_PROVIDER, UNKNOWN_PROVIDER
 from ..utils.enums import Server
 from ..utils.models import LMaiDXRatingData, LMaiDXRatingEntry
 
@@ -117,7 +117,7 @@ class MaiChartAch(Model):
     difficulty:       M[int] = col(comment="MaiChart 难度 (BASIC=2)")
     server:        M[Server] = col(String(4),
                                    comment="所属服务器 (JP/CN)")
-    provider:         M[str] = col(String(16), default="unknown",
+    provider:         M[str] = col(String(16), default=UNKNOWN_PROVIDER,
                                    comment="所属提供源 (水鱼/落雪/同步脚本/...)")
     aid: M[int] = col(Integer, nullable=False, comment="用户 AID")
     achievement:      M[int] = col(Integer, default=0,
@@ -501,7 +501,7 @@ class MaiRecord(Model):
                                   comment="谱面难度")
     server:       M[Server] = col(String(4),
                                   comment="所属服务器 (JP/CN)")
-    provider:        M[str] = col(String(16), default="unknown",
+    provider:        M[str] = col(String(16), default=UNKNOWN_PROVIDER,
                                   comment="所属提供源 (水鱼/落雪/同步脚本/...)")
     achievement:     M[int] = col(Integer, default=0,
                                   comment="达成率 (MAX=1,010,000)")

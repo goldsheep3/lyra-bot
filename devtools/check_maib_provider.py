@@ -50,6 +50,23 @@ async def check(sessions):
             session.add(db.MaiChartAch(aid=aid, shortid=1, difficulty=2, server=server,
                                        provider=source, achievement=900000 + rating, dxrating_cache=rating))
 
+    async with sessions.begin() as session:
+        session.add(db.MaiAlias(shortid=1, name="demo", provider="user", create_by=1))
+        session.add(db.MaiData(shortid=2, title="sample extra", bpm=120, genre=1, cabinet="SD",
+                               version_jp=1, version_cn=1, cover_path=""))
+    # Smart search must try exact title/alias matches before applying the fuzzy limit.
+    assert [s.shortid for s in await catalog.search_maidata("SAMPLE")] == [1]
+    assert [s.shortid for s in await catalog.search_maidata("demo", mode="name")] == [1]
+    assert not await catalog.search_maidata("demo", mode="title")
+    assert [s.shortid for s in await catalog.search_maidata("ext")] == [2]
+    assert not await catalog.search_maidata("absent")
+    try:
+        await catalog.search_maidata("sample", mode="blur")
+    except catalog.BlurSearchTooManyResultsError:
+        pass
+    else:
+        raise AssertionError("Fuzzy result limit was ignored")
+
     assert await user.list_providers(aid=1) == {cn: ["diving-fish", "lxns"], jp: ["lyrasync-oto"]}
     assert await user.list_providers(aid=2) == {cn: ["diving-fish"], jp: ["lyrasync-oto"]}
     assert await user.get_default_provider(aid=1, server=cn) == "diving-fish"
@@ -172,7 +189,7 @@ async def main():
     # Skip plugin registration and replace only the bot's storage adapters.
     package = ModuleType("offline_maib")
     package.__path__ = [str(root)]
-    package.config = SimpleNamespace(CHART_DATA_DIR=None)
+    package.config = SimpleNamespace(CHART_DATA_DIR=None, MAX_BLUR_SEARCH_RESULTS=1)
     services = ModuleType("offline_maib.services")
     services.__path__ = [str(root / "services")]
     sys.modules.update({

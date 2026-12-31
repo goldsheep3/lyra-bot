@@ -10,7 +10,7 @@ from ...utils import MaiData
 from ...utils.enums import UICode, Server
 from ..utils import MS, FontManager, FontCode
 from ..color import TRANSPARENT, GRAY
-from ..style import get_difficulty_style, DIFFICULTY_TYPE, get_rate_style
+from ..style import get_difficulty_style, DIFFICULTY_TYPE
 from .base import TextDrawStyle, Drawer
 from . import (
     DifficultyBadge, CabinetBadge, EvaluateBadge, AchievementBadge, CabinetBadge

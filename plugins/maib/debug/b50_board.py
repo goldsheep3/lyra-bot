@@ -18,7 +18,6 @@ if __name__ == "__main__":
     from plugins.maib.debug import public_data as pd
 
     from plugins.maib.image_gen.builder import draw_b50_data
-    from plugins.maib.utils.constants import DEFAULT_PROVIDER
     from plugins.maib.utils.enums import Server
     from plugins.maib.utils.map import Versions
     from plugins.maib.utils.models import ChartData, LMaiB50Data, LMaiDXRatingData, LMaiDXRatingEntry
@@ -46,7 +45,7 @@ if __name__ == "__main__":
         ),
         current_version=current_version,
         server=Server.JP,
-        provider=DEFAULT_PROVIDER[Server.JP],
+        provider=maiuser.get_default_provider(Server.JP),
         update_at=maiuser.get_update_time(Server.JP),
         b35=b35,
         b15=b15,

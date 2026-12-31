@@ -134,29 +134,21 @@ async def _update_achievements(
     submitted_at: datetime,
     save_snapshots: bool = False,
 ) -> AchUpdateReport:
-    # _t_all = time.perf_counter()
     validate_provider(provider)
     report = AchUpdateReport(server=server, provider=provider)
 
-    # _t0 = time.perf_counter()
     achs = _deduplicate_achs(achs, aid=aid, server=server, provider=provider)
-    # logger.info(f"[PERF]   _deduplicate_achs n={len(achs)}: {time.perf_counter()-_t0:.3f}s")
     if not achs:
         return report
 
     shortids = [ach.shortid for ach in achs]
-    # _t0 = time.perf_counter()
     chart_map = await _load_chart_map(shortids=shortids, session=session)
-    # logger.info(f"[PERF]   _load_chart_map ids={len(shortids)} charts={len(chart_map)}: {time.perf_counter()-_t0:.3f}s")
-    # _t0 = time.perf_counter()
     existing_map = await _load_existing_ach_map(
         server=server, provider=provider, aid=aid, shortids=shortids, session=session
     )
-    # logger.info(f"[PERF]   _load_existing_ach_map rows={len(existing_map)}: {time.perf_counter()-_t0:.3f}s")
     affected_chartids: set[ChartID] = set()
     snapshots: list[MaiRecord] = []
 
-    # _t0 = time.perf_counter()
     for ach in achs:
         ach.update_at = submitted_at
         chartid, achkey = ach.chartid, ach.achkey
@@ -210,16 +202,10 @@ async def _update_achievements(
                 submitted_at=submitted_at,
             ))
         affected_chartids.add(chartid)
-    # logger.info(f"[PERF]   loop {len(achs)}: {time.perf_counter()-_t0:.3f}s new={len(report.new_song)} upd={len(report.updated_song)} noop={report.no_update_song_count}")
-    # _t0 = time.perf_counter()
     await session.flush()
-    # logger.info(f"[PERF]   session.flush(ach): {time.perf_counter()-_t0:.3f}s")
-    # _t0 = time.perf_counter()
     await _persist_records(snapshots, session=session)
-    # logger.info(f"[PERF]   _persist_records(snapshots n={len(snapshots)}): {time.perf_counter()-_t0:.3f}s")
 
     # 受影响成绩和个人缓存更新
-    # _t0 = time.perf_counter()
     await _refresh_user_charts_dxrating(
         aid=aid,
         server=server,
@@ -227,8 +213,6 @@ async def _update_achievements(
         provider=provider,
         session=session
     )
-    # logger.info(f"[PERF]   _refresh_user_charts_dxrating: {time.perf_counter()-_t0:.3f}s")
-    # logger.info(f"[PERF]   _update_achievements TOTAL: {time.perf_counter()-_t_all:.3f}s")
     return report
 
 

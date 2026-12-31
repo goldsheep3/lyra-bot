@@ -5,7 +5,7 @@ image_gen.components.cabinet
 > Standard / Deluxe
 """
 from typing import Optional
-from PIL import Image, ImageDraw
+from PIL import Image
 from functools import lru_cache
 
 from ..utils import MS, FontCode, FontManager
@@ -13,7 +13,6 @@ from ...utils.enums import UICode
 from ..color import TRANSPARENT
 from ..style import CABINET_TYPE, get_cabinet_style
 from .base import TextDrawStyle, Drawer
-from .capsule import Capsule
 
 
 class CabinetBadge:

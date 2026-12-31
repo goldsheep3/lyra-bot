@@ -19,7 +19,7 @@ from nonebot_plugin_localstore import get_plugin_data_dir
 from .calculator import get_dxrating, get_dxscore_max, get_dxscore_star_count, get_level_plus_line
 from .constants import DEFAULT_DATETIME, DEFAULT_PROVIDER
 from .map import Versions
-from .enums import Server, ServerScope, SLevelSource, B50SpecialTag
+from .enums import Server, SLevelSource, B50SpecialTag
 from .type import Achievement
 
 from .. import config

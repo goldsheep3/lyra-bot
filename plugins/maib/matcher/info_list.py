@@ -1,6 +1,5 @@
 from nonebot import on_regex
 from nonebot.params import RegexDict
-from nonebot_plugin_locales import get_aid
 from nonebot.internal.matcher import Matcher
 from nonebot.adapters import Bot, Event
 
@@ -20,6 +19,8 @@ from .message import MessagePayload, build_msg
 
 b50 = on_regex(r'^(?:b50|kkb)\s*(?P<args>.*)', priority=1, block=True)
 
+# 预留用户级来源设置，暂不注册命令。
+# from nonebot_plugin_locales import get_aid
 # provider_settings = on_regex(r"^(?:成绩来源|/maiprovider)(?:\s+(?P<args>.*))?$", priority=5, block=True)
 
 

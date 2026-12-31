@@ -1,5 +1,5 @@
 import re
-from typing import Literal, Optional
+from typing import Optional
 
 from nonebot import on_regex
 from nonebot.params import RegexGroup

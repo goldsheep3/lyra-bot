@@ -1,4 +1,3 @@
-import time
 from typing import Optional, Collection
 
 from ..utils.models import Server, ChartID
@@ -13,7 +12,6 @@ from . import _models as db
 from ._b50_cache import _lock_b50_cache_user, refresh_locked_cache
 from ._batch import _chunked
 from ._provider import provider_column
-from nonebot import logger
 
 
 def _calc_mca_dxrating(mca: db.MaiChartAch, current_version: Optional[int] = None) -> int:
@@ -158,23 +156,16 @@ async def _refresh_user_charts_dxrating(
         if provider is not None:
             stmt = stmt.where(db.MaiChartAch.provider == provider)
         mca_list.extend((await session.execute(stmt)).scalars().all())
-    # logger.info(f"[PERF]     refresh query rows={len(mca_list)}: {time.perf_counter()-_t0:.3f}s")
 
-    # _t0 = time.perf_counter()
     for mca in mca_list:
         mca.dxrating_cache = _calc_mca_dxrating(mca, current_version)
-    # logger.info(f"[PERF]     refresh calc: {time.perf_counter()-_t0:.3f}s")
 
-    # _t0 = time.perf_counter()
     if mca_list:
         await session.flush()
-    # logger.info(f"[PERF]     refresh flush: {time.perf_counter()-_t0:.3f}s")
 
-    # _t0 = time.perf_counter()
     await _refresh_single_user_dxrating_cache(
         aid=aid,
         server=server,
         provider=provider,
         session=session,
     )
-    # logger.info(f"[PERF]     refresh b50 cache: {time.perf_counter()-_t0:.3f}s")

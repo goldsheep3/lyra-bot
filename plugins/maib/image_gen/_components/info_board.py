@@ -7,17 +7,16 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from ...utils.models import MaiData, MaiUser, MaiChart, MaiChartAch
+from ...utils.models import MaiData, MaiUser, MaiChart
 from ...utils.enums import UICode, Server
 from ...utils.map import Versions
 from ...utils import get_level_plus_line
-from ..color import TRANSPARENT, WHITE, BLACK, THEME_CYAN, GRAY, HALF_TRANSPARENT
+from ..color import TRANSPARENT, WHITE, GRAY
 from ..utils import MS, FontCode, FontManager, ImageManager
-from ..tools import FullWidthConverter
+from ..tools import FullWidthConverter, image_grid_board
 from ..style import get_genre_style
 from .base import TextDrawStyle, Drawer
 from . import CopyrightBadge, ChartBoxBadge
-from ..tools import image_grid_board
 
 
 @dataclass
@@ -221,9 +220,6 @@ class MaiChartInfoBoard:
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
             drawer.text(x_margin*2 + font_h, font_h*3.4, text=f"Provider: {maiuser.get_default_provider(server)}",
                         tds=TextDrawStyle(fill=WHITE, anchor='la', font=number_font()))
-        # drawer.text(0, 0, text=content, tds=TextDrawStyle(
-        #     fill=WHITE, anchor='la', font=FontManager.font(FontCode.NotoSansSC_Medium, size=ms.x(font_size))
-        # ))
         
         # 版本
         drawer.text(version_x-x_margin, 0, text="版本 / Version", tds=TextDrawStyle(fill=WHITE, anchor='la', font=text_font(0.9)))
