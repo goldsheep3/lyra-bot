@@ -197,11 +197,14 @@ def audit(conn, client, zone, label):
                 key = (row["shortid"], row["name"])
                 if row["create_by"] is not None and row["create_by"] != aid:
                     error = "alias_conflict"
-                source = (
-                    "user"
-                    if q and q > 0
-                    else {-101: "yuzuchan", -102: "lxns"}.get(q, "unknown")
-                )
+                if q and q > 0:
+                    source = "user"
+                elif q == -101:
+                    source = "yuzuchan"
+                elif q == -102:
+                    source = "lxns"
+                else:
+                    source = "unknown"
                 providers[t][source] += 1
                 if source == "unknown":
                     issue("unknown_alias", True, row=row["id"])

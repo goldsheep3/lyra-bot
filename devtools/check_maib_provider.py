@@ -1,3 +1,4 @@
+# type: ignore
 """Offline regression checks. Run with python devtools/check_maib_provider.py."""
 
 import asyncio
