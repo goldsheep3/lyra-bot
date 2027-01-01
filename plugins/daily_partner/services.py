@@ -167,7 +167,8 @@ async def set_today_wife(
     group_id: str,
     user_id: str,
     wife_id: Optional[str],
-    is_divorced: bool = False) -> Record:
+    is_divorced: bool = False,
+    count_swap: bool = True) -> Record:
     """设置或更新「今日老婆」"""
     wife_id = None if is_divorced else wife_id
     
@@ -179,7 +180,8 @@ async def set_today_wife(
         
         user_record.wife_id = wife_id
         user_record.is_divorced = is_divorced
-        user_record.swap_count += 1
+        if count_swap:
+            user_record.swap_count += 1
 
         # 新 wife 存在，「解决」新 wife 的原 husband
         if wife_id is not None:
@@ -201,6 +203,9 @@ async def set_today_wife(
             old_wife_record: Record = await get_today_partner(platform, group_id, user_wife_id_old, session=session)
             if old_wife_record.husband_id == user_id:
                 old_wife_record.husband_id = None  # 解绑旧老婆的指针
+                # 被作为 husband 触发离婚的一方，解除离婚惩罚状态（水仙除外）
+                if is_divorced and user_wife_id_old != user_id:
+                    old_wife_record.is_divorced = False
         
         await session.commit()
         await session.refresh(user_record)
@@ -213,7 +218,8 @@ async def set_today_husband(
     group_id: str,
     user_id: str,
     husband_id: Optional[str],
-    is_divorced: bool = False) -> Record:
+    is_divorced: bool = False,
+    count_swap: bool = True) -> Record:
     """设置或更新「今日老公」"""
     husband_id = None if is_divorced else husband_id
     
@@ -225,7 +231,8 @@ async def set_today_husband(
         
         user_record.husband_id = husband_id
         user_record.is_divorced = is_divorced
-        user_record.swap_count += 1
+        if count_swap:
+            user_record.swap_count += 1
 
         # 新 husband 存在，处理新 husband 以及他可能存在的原 wife
         if husband_id is not None:
@@ -245,6 +252,9 @@ async def set_today_husband(
             # 如果旧老公的老婆还是当前用户，解除绑定
             if old_husband_record.wife_id == user_id:
                 old_husband_record.wife_id = None
+                # 被作为 wife 触发离婚的一方，解除离婚惩罚状态（水仙除外）
+                if is_divorced and user_husband_id_old != user_id:
+                    old_husband_record.is_divorced = False
         
         # 统一提交事务
         await session.commit()

@@ -190,18 +190,24 @@ async def jrlp_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = 
 
     record: Record = await services.get_today_partner(platform, group_id, user_id)
     
-    # wife 离婚惩罚状态逻辑
-    if record.is_divorced:
-        segments = [("at", (None, user_id)), ("text", await reply("jrlp.failed.discovered"))]
-        await build_msg(matcher, event, segments, tag='finish')
-        return
-
     # 已经有老婆逻辑
     if record.wife_id is not None:
         target_username = await get_user_display_name(bot, group_id, record.wife_id)
         segments = [("at", (None, user_id)),
                     ("text", await reply("jrlp.failed.already", username=target_username)),
                     ("image", get_user_avatar_url(record.wife_id))]
+        await build_msg(matcher, event, segments, tag='finish')
+        return
+
+    # 更换次数过多逻辑
+    if record.swap_count >= config.MAX_SWAP_COUNT:
+        segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.limit"))]
+        await build_msg(matcher, event, segments, tag='finish')
+        return
+
+    # wife 离婚惩罚状态逻辑
+    if record.is_divorced:
+        segments = [("at", (None, user_id)), ("text", await reply("jrlp.failed.discovered"))]
         await build_msg(matcher, event, segments, tag='finish')
         return
 
@@ -250,6 +256,14 @@ async def hlp_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = r
     
     record: Record = await services.get_today_partner(platform, group_id, user_id)
     
+    # 更换次数过多逻辑
+    if record.swap_count >= config.MAX_SWAP_COUNT:
+        # 超过换老婆次数上限，对标主动离婚（调用 set_today_wife 将 wife_id 置空并惩罚）
+        await services.set_today_wife(platform, group_id, user_id, wife_id=None, is_divorced=True, count_swap=False)
+        segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.limit"))]
+        await build_msg(matcher, event, segments, tag='finish')
+        return
+
     # wife 离婚惩罚状态逻辑
     if record.is_divorced:
         segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.discovered"))]
@@ -259,14 +273,6 @@ async def hlp_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = r
     # 没有老婆逻辑
     if record.wife_id is None:
         segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.none"))]
-        await build_msg(matcher, event, segments, tag='finish')
-        return
-        
-    # 更换次数过多逻辑
-    if record.swap_count >= config.MAX_SWAP_COUNT:
-        # 超过换老婆次数上限，对标主动离婚（调用 set_today_wife 将 wife_id 置空并惩罚）
-        await services.set_today_wife(platform, group_id, user_id, wife_id=None, is_divorced=True)
-        segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.limit"))]
         await build_msg(matcher, event, segments, tag='finish')
         return
     
@@ -342,7 +348,7 @@ async def lh_handled(bot: Bot, event: Event, matcher: Matcher, reply: Reply = re
     
     # 允许离婚，批准
     old_wife_id = record.wife_id
-    await services.set_today_wife(platform, group_id, user_id, wife_id=None, is_divorced=True)
+    await services.set_today_wife(platform, group_id, user_id, wife_id=None, is_divorced=True, count_swap=False)
     reply_key = "lh.success.self" if old_wife_id == user_id else "lh.success.common"
     target_username = await get_user_display_name(bot, group_id, old_wife_id)
     segments = [("at", (None, user_id)), ("text", await reply(reply_key, username=target_username))]
@@ -364,15 +370,15 @@ async def qq_handled(bot: Bot, event: Event, matcher: Matcher, groups: tuple = R
     
     record: Record = await services.get_today_partner(platform, group_id, user_id)
     
-    # wife 离婚惩罚状态逻辑
-    if record.is_divorced:
-        segments = [("at", (None, user_id)), ("text", await reply("qq.group.failed.discovered"))]
-        await build_msg(matcher, event, segments, tag='finish')
-        return
-    
     # 更换次数过多逻辑
     if record.swap_count >= config.MAX_SWAP_COUNT:
         segments = [("at", (None, user_id)), ("text", await reply("hlp.failed.limit"))]
+        await build_msg(matcher, event, segments, tag='finish')
+        return
+
+    # wife 离婚惩罚状态逻辑
+    if record.is_divorced:
+        segments = [("at", (None, user_id)), ("text", await reply("qq.group.failed.discovered"))]
         await build_msg(matcher, event, segments, tag='finish')
         return
 
