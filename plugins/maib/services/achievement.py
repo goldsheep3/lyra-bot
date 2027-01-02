@@ -54,7 +54,9 @@ async def update_achievements(*, achs: Sequence[MaiChartAch],
             submitted_at=submitted_at,
             save_snapshots=True,
         )
-        if server == Server.CN and provider == DIVING_FISH_PROVIDER and diving_fish_hash is not None and not report.has_unexpected:
+        # 曲库缺谱（not_exists）属于数据源差异，不阻断缓存刷新；仅解析失败/异常时才不记录。
+        if (server == Server.CN and provider == DIVING_FISH_PROVIDER and diving_fish_hash is not None
+                and not report.exception_count and not report.failed_count):
             await _set_last_diving_fish_hash(aid=aid, hash=diving_fish_hash, checked_at=submitted_at, session=session)
         await session.commit()
 
